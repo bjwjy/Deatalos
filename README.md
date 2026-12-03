@@ -7,18 +7,18 @@
   <strong>From hydraulic schematics to circuit analysis and engineering reports.</strong>
 </p>
 <p align="center">
-  <a href="https://github.com/bjwjy/Deatalos/releases/download/v1.5.2/Deatalos-1.5.2-x64-Setup.exe"><strong>下载 V1.5 Windows x64 安装包 · Download Windows Installer</strong></a>
-  · <a href="https://github.com/bjwjy/Deatalos/releases/tag/v1.5.2">发布说明 · Release notes</a>
+  <a href="https://github.com/bjwjy/Deatalos/releases/download/v1.5.2.1/Deatalos-1.5.2.1-x64-Setup.exe"><strong>下载 V1.5 Windows x64 安装包 · Download Windows Installer</strong></a>
+  · <a href="https://github.com/bjwjy/Deatalos/releases/tag/v1.5.2.1">发布说明 · Release notes</a>
   · <a href="#quickstart">跑一个示例 · Try an example</a>
   · <a href="#从源码运行">从源码运行</a>
   · <a href="#english">English</a>
 </p>
 
-**当前正式版 1.5.2**提供 Windows x64 离线安装包，内含运行环境。下载并运行 `Setup.exe` 即可安装。
+**当前正式版 1.5.2.1**提供 Windows x64 离线安装包，内含运行环境。下载并运行 `Setup.exe` 即可安装。
 
-本版支持 100 个元件，取消工程连线条数上限，改进自动整理、油口低压诊断与状态栏启动显示。[查看更新说明](docs/releases/1.5.2.md)。
+本次修订恢复了向下划动自动摆放，也可在设置中更换方向。工程支持 100 个元件，取消工程连线条数上限，改进自动整理、油口低压诊断与状态栏启动显示。[查看更新说明](docs/releases/1.5.2.1.md)。
 
-**Deatalos 1.5.2** is available as an offline Windows x64 installer. Download and run `Setup.exe` to install. Projects now support 100 components with no fixed connection-count limit. This update also improves automatic layout, low-pressure diagnostics and sidebar startup.
+**Deatalos 1.5.2.1** is available as an offline Windows x64 installer. Download and run `Setup.exe` to install. The downward mouse gesture again runs automatic layout and can be reassigned in Settings. Projects support 100 components with no fixed connection-count limit. This update also improves automatic layout, low-pressure diagnostics and sidebar startup.
 
 Deatalos 把原理图绘制、油路诊断、瞬态仿真、工况计算和工程出图放在同一个 Windows 工作台。它面向液压教学、回路设计和工程初算，适合从泵、阀、缸和马达搭起回路，再用曲线和计算结果检查设计。
 

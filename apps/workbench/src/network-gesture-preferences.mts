@@ -7,6 +7,7 @@ const gestureCommands = {
   trim: '裁剪多余管段',
   fitAll: '适合全图',
   text: '放置文字',
+  arrangeComponents: '自动摆放',
   undo: '撤销',
   redo: '重做',
   rotateSelected: '旋转 90°',
@@ -19,7 +20,7 @@ export type GestureCommand = keyof typeof gestureCommands;
 const defaults: readonly GestureCommand[] = [
   'text',
   'none',
-  'none',
+  'arrangeComponents',
   'none',
   'trim',
   'none',
@@ -35,6 +36,7 @@ const icons: Record<GestureCommand, NetworkUiIcon> = {
   trim: 'cut',
   fitAll: 'expand',
   text: 'text',
+  arrangeComponents: 'grid',
   undo: 'undo',
   redo: 'redo',
   rotateSelected: 'rotate-clockwise',
@@ -154,7 +156,6 @@ function highlight(host: HTMLElement, index: number, mode: number, inner: number
 export function setupGesturePreferences() {
   let mode: 4 | 8 = 4;
   let bindings = [...defaults];
-  let repaired = false;
   let inner = defaultInner,
     outer = defaultOuter;
   let ratio: number | null = null;
@@ -179,14 +180,7 @@ export function setupGesturePreferences() {
       ratio = saved.ratio;
     if (saved && (saved.mode === 4 || saved.mode === 8)) mode = saved.mode;
     if (Array.isArray(saved?.bindings))
-      bindings = defaults.map((fallback, i) => {
-        const command: unknown = saved.bindings[i];
-        if (command === 'arrangeComponents') {
-          repaired = true;
-          return 'none';
-        }
-        return isCommand(command) ? command : fallback;
-      });
+      bindings = defaults.map((fallback, i) => (isCommand(saved.bindings[i]) ? saved.bindings[i] : fallback));
   } catch {
     /* Use defaults when browser storage is unavailable. */
   }
@@ -200,6 +194,7 @@ export function setupGesturePreferences() {
   }
   // Prefer the four principal directions when opening older settings with duplicates.
   const seen = new Set<GestureCommand>();
+  let repaired = false;
   for (const i of [0, 2, 4, 6, 1, 3, 5, 7]) {
     const command = bindings[i]!;
     if (command === 'none') continue;
