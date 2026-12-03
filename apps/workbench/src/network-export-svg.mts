@@ -3,6 +3,7 @@ import { networkDrawingScale, networkComponentPresentationBounds, networkEndpoin
 import {
   parseExportArtifact,
   networkDrawingRoutes,
+  networkArrangementLabelOffsets,
   type ExportArtifact,
   type NetworkExportCapture,
 } from '@hyd/application';
@@ -72,6 +73,7 @@ export function exportNetworkSvg(
       ok: false,
       diagnostics: [diagnostic('SVG_GEOMETRY_UNAVAILABLE', '/layout', '连接端点缺少注册油口或节点布局。')],
     };
+  const nameOffsets = networkArrangementLabelOffsets(project);
   const placed = project.design.components.map((component) => {
     const p = positions.get(component.id);
     if (!p) return null;
@@ -79,7 +81,7 @@ export function exportNetworkSvg(
     const meter = bounds
       ? inlineInstrumentReading(component, point, inlineInstrumentY(component, bounds, labels === 'all'))
       : '';
-    return `<g transform="translate(${p.x} ${p.y})">${networkSymbol(component, point.states, point.appliedControls, { labels: labels === 'all', details: false }, p.rotation, networkDrawingScale(component, p), p.mirrored)}${meter}</g>`;
+    return `<g transform="translate(${p.x} ${p.y})">${networkSymbol(component, point.states, point.appliedControls, { labels: labels === 'all', details: false, nameOffsetX: nameOffsets.get(component.id) ?? 0 }, p.rotation, networkDrawingScale(component, p), p.mirrored)}${meter}</g>`;
   });
   if (placed.some((v) => v === null))
     return { ok: false, diagnostics: [diagnostic('SVG_GEOMETRY_UNAVAILABLE', '/layout', '元件缺少已注册布局。')] };

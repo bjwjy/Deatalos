@@ -69,6 +69,8 @@ export type Result<T> =
   { readonly ok: true; readonly value: T } | { readonly ok: false; readonly diagnostics: readonly Diagnostic[] };
 export const limits = Object.freeze({
   bytes: 2_000_000,
+  networkComponents: 100,
+  networkJunctions: 256,
   components: 30,
   connections: 60,
   depth: 32,

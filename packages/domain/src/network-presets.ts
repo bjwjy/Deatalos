@@ -330,7 +330,7 @@ export function networkModelAssumptions(component: NetworkComponent): readonly s
   if (component.typeId === 'accumulator')
     return immutable([
       '单口气囊式理想多变气体模型：预充始终为绝压，p_abs·V_g^n恒定；油口阻力为显式参数，气液容积由原生状态统一维护。',
-      '排空时气囊封闭油口；达到最小气体容积仍继续压缩则明确失败。储能读数是相对排空态的气体压缩功，不是热内能或厂家额定储能；不含温度动态、气体溶解/泄漏、真实气体修正或安全认证。',
+      '排空时气囊封闭油口；达到最小气体容积后停止充油，回路继续运行，油口降压后可重新排油。储能读数是相对排空态的气体压缩功，不是热内能或厂家额定储能；不含温度动态、气体溶解/泄漏、真实气体修正或安全认证。',
       '暂停/继续保留本次气液状态；重置/重新初始化与保存重开按设计初始存油量开始，运行状态不会偷偷覆盖设计。',
     ]);
   if (component.typeId === 'counterbalance')
@@ -376,7 +376,7 @@ export function networkModelAssumptions(component: NetworkComponent): readonly s
   if (component.typeId === 'pump' && component.parameters.relief)
     return immutable([
       `内置溢流${component.parameters.relief.enabled === 1 ? '启用' : '关闭'}：P→S，开启压差${engineeringValueText(component.parameters.relief.settingDifferentialPa, 'Pa')}、最大开口${engineeringValueText(component.parameters.relief.maximumAreaM2, 'm²')}。参数为可修改教学假设；S口需按实际回路接回油箱。`,
-      '采用实际P−S压力与有限孔口泄放，不钳制压力。容量不足、超出70 MPa或不支持的负压工况仍会保护；内置容积与流量来源可查。',
+      '采用实际P−S压力与有限孔口泄放，不钳制压力。泄放能力不足时压力可继续上升，超过 70 MPa 会提示超压；不支持的低压工况仍会停算；内置容积与流量来源可查。',
     ]);
   if (component.definition.id === 'teaching:pilot-relief')
     return immutable([

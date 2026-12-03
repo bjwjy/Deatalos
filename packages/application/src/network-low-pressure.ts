@@ -31,7 +31,7 @@ export async function continueAtLowPressure(
   current: () => boolean,
 ) {
   const opened = await policy.open(true);
-  if (!opened.ok) return null;
+  if (!opened.ok) return opened;
   const port = opened.value;
   let committed = false;
   try {
@@ -39,19 +39,20 @@ export async function continueAtLowPressure(
     for (const request of history) {
       if (!current() || !policy.replayAllowed()) return null;
       const result = await port.execute(request);
-      if (!result.ok) return null;
+      if (!result.ok) return result;
       const checked = acceptKernelResponse(project, result.value, request.identity);
-      if (!checked.ok) return null;
+      if (!checked.ok) return checked;
       const expected = points.get(request.identity.requestSequence);
       if (expected && !samePhysicalPoint(expected, checked.value)) return null;
     }
     if (!current() || !policy.replayAllowed()) return null;
     const result = await port.execute(failedStep);
-    if (!result.ok || !current()) return null;
+    if (!current()) return null;
+    if (!result.ok) return result;
     const point = acceptKernelResponse(project, result.value, failedStep.identity);
-    if (!point.ok) return null;
+    if (!point.ok) return point;
     committed = true;
-    return { port, point };
+    return { ok: true as const, port, point };
   } finally {
     if (!committed) await port.close();
   }

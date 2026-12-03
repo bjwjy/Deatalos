@@ -351,7 +351,7 @@
               class="tool"
               id="arrangeComponents"
               aria-label="整理"
-              data-tip="整理元件与连线（含手动线路）；可一次撤销"
+              data-tip="点击整理一次元件与连线（含手动线路），可撤销"
             >
               <svg
                 class="icon"
@@ -459,6 +459,7 @@
       </section>
       <div
         id="inspectorResize"
+        hidden
         class="region-resize workspace-divider"
         role="separator"
         aria-label="调整右侧面板宽度"
@@ -467,6 +468,7 @@
       ></div>
       <button
         id="statusDrawerToggle"
+        hidden
         class="drawer-toggle"
         data-press-feedback="off"
         aria-controls="inspector"
@@ -476,7 +478,7 @@
       >
         <span data-ui-icon="chevron"></span>
       </button>
-      <div id="statusDrawerShell" class="status-drawer-shell">
+      <div id="statusDrawerShell" class="status-drawer-shell" hidden>
         <aside class="inspector status-sidebar" id="inspector" aria-label="右侧状态栏" tabindex="-1">
           <button id="closeInspector" class="drawer-close" aria-label="收起状态栏" title="收起状态栏">×</button>
           <h2 id="inspectorTitle">状态栏</h2>
@@ -1054,7 +1056,7 @@
           <section id="appSimulationSettings" class="app-settings-section">
             <h3>低压续算</h3>
             <label><input id="lowPressurePreview" type="checkbox" checked /> 允许自动低压续算</label>
-            <p class="dialog-note">下次初始化时生效。仿真先按普通模型运行，遇到支持的低压工况时自动切入等效空穴预览。</p>
+            <p class="dialog-note">下次初始化时生效。仅油口低压时，系统按原步长尝试续算，用回路已有的油腔跟踪缺油与回填。高压或油腔耗尽时会停机并报告原因。</p>
           </section>
           <section id="appCurveSettings" class="app-settings-section">
             <h3>默认查看范围</h3>

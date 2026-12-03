@@ -18,6 +18,7 @@ import {
 } from '@hyd/domain';
 import { networkParameterRulesOnlyEdit, planNetworkParameterLock, type NetworkDraftSession } from '@hyd/application';
 import { parameterRuleField, bindParameterRuleFields, readParameterRuleFields } from './network-parameter-rules.mjs';
+import { portOilFields, readPortOilFields } from './network-port-oil.mjs';
 import { escapeHtml as esc } from './network-dom.mjs';
 import { networkSymbol } from './network-symbols.mjs';
 import { mountValveFunctionPickers, syncValveFunctionPickers, valveDialogMarkup } from './network-valve-dialog.mjs';
@@ -93,7 +94,13 @@ export function createNetworkValveSettings(hooks: Hooks) {
       design: {
         ...document.design,
         components: document.design.components.map((c) =>
-          c.id === componentId ? { ...c, parameters, ...(parameterRules === undefined ? {} : { parameterRules }) } : c,
+          c.id === componentId
+            ? {
+                ...readPortOilFields(dialog, c),
+                parameters,
+                ...(parameterRules === undefined ? {} : { parameterRules }),
+              }
+            : c,
         ),
       },
     });
@@ -234,7 +241,7 @@ export function createNetworkValveSettings(hooks: Hooks) {
           ),
       )
       .join('');
-    dialog.innerHTML = valveDialogMarkup(settings, advanced, stagedProject !== null);
+    dialog.innerHTML = valveDialogMarkup(settings, advanced + portOilFields(component), stagedProject !== null);
     for (const [selector, key, title, unit] of [
       ['#valveSettingsArea', 'maximumAreaM2', '等效两口开口面积', 'm²'],
       ['#valveSettingsCoefficient', 'flowCoefficient', '流量系数', '无量纲'],
@@ -334,7 +341,7 @@ export function createNetworkValveSettings(hooks: Hooks) {
   function onInput(event: Event) {
     const target = event.target;
     if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) return;
-    if (!target.closest('[data-rule-row]')) configurationEdited = true;
+    if (!target.closest('[data-rule-row], [data-port-oil]')) configurationEdited = true;
     if (target.dataset.valveDrive) autoName = true;
     if (target.id === 'valveSettingsName') autoName = false;
     if (target instanceof HTMLInputElement && target.dataset.valveAdvanced?.startsWith('spool.')) {

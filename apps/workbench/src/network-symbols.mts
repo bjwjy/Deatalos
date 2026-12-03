@@ -4,6 +4,7 @@ import {
   networkPortLabelPosition,
   type NetworkRotation,
 } from '@hyd/domain';
+import { networkComponentNameTextWidth } from '@hyd/application';
 import { directionalValveSpec, networkValvePaths, networkValveFunction } from '@hyd/domain';
 import { directionalCellPaths, directionalDriveSymbols } from './network-valve-symbols.mjs';
 import { controllerSymbol } from './network-controller-symbols.mjs';
@@ -282,7 +283,10 @@ export function networkSymbol(
   component: NetworkComponent,
   states: readonly NetworkState[] = [],
   controls: readonly NetworkControl[] = [],
-  annotation: { readonly labels: boolean; readonly details: boolean } = { labels: true, details: true },
+  annotation: { readonly labels: boolean; readonly details: boolean; readonly nameOffsetX?: number } = {
+    labels: true,
+    details: true,
+  },
   rotation: NetworkRotation = 0,
   scale = 1,
   mirrored = false,
@@ -361,11 +365,16 @@ export function networkSymbol(
     scale,
     ...(mirrored ? { mirrored: true as const } : {}),
   });
+  const nameX = annotation.nameOffsetX ?? 0;
+  const nameAdvance = nameX
+    ? ` text-rendering="geometricPrecision" textLength="${networkComponentNameTextWidth(component.label)}" lengthAdjust="spacingAndGlyphs"`
+    : '';
+  const nameAnchor = nameX > 0 ? 'start' : nameX < 0 ? 'end' : 'middle';
   const nameY = Math.max(45, bounds ? bounds.bottom + 24 : 85),
     warningY = Math.min(-76, bounds ? bounds.top - 16 : -76);
   const geometry =
     `<rect data-body-hit="true" x="-35" y="-20" width="70" height="40" style="fill:transparent;stroke:none;pointer-events:all"/>` +
     body +
     ports;
-  return `<g data-component-id="${xml(component.id)}" data-definition="${xml(definition.id)}"${center ? ` data-center="${center}"` : ''} fill="none" stroke="#354b62" stroke-width="1.8"><g data-drawing-scale="${scale}"${rotation ? ` data-drawing-rotation="${rotation}"` : ''}${mirrored ? ' data-drawing-mirrored="true"' : ''} transform="rotate(${rotation}) scale(${mirrored ? `${-scale} ${scale}` : scale})">${mirrored ? readableMirroredText(geometry) : geometry}</g>${portLabels}<text data-component-name="true" display="${annotation.labels ? 'inline' : 'none'}" stroke="none" fill="#354b62" y="${nameY}" text-anchor="middle">${xml(component.label)}</text><text data-symbol-warning="true" x="0" y="${warningY}" text-anchor="middle" stroke="none" fill="#a52d23">${xml(warning)}</text><text display="${annotation.details ? 'inline' : 'none'}" stroke="none" fill="#354b62" y="${nameY + 17}" text-anchor="middle">${xml(requested ? '请求：' + requested : '')}</text><text display="${annotation.details ? 'inline' : 'none'}" stroke="none" fill="#354b62" y="${nameY + 34}" text-anchor="middle">${xml(actual ? '内核：' + actual : '')}</text></g>`;
+  return `<g data-component-id="${xml(component.id)}" data-definition="${xml(definition.id)}"${center ? ` data-center="${center}"` : ''} fill="none" stroke="#354b62" stroke-width="1.8"><g data-drawing-scale="${scale}"${rotation ? ` data-drawing-rotation="${rotation}"` : ''}${mirrored ? ' data-drawing-mirrored="true"' : ''} transform="rotate(${rotation}) scale(${mirrored ? `${-scale} ${scale}` : scale})">${mirrored ? readableMirroredText(geometry) : geometry}</g>${portLabels}<text data-component-name="true"${annotation.nameOffsetX ? ` x="${annotation.nameOffsetX}"` : ''} display="${annotation.labels ? 'inline' : 'none'}" stroke="none" fill="#354b62" y="${nameY}" text-anchor="${nameAnchor}"${nameAdvance}>${xml(component.label)}</text><text data-symbol-warning="true" x="0" y="${warningY}" text-anchor="middle" stroke="none" fill="#a52d23">${xml(warning)}</text><text display="${annotation.details ? 'inline' : 'none'}" stroke="none" fill="#354b62" y="${nameY + 17}" text-anchor="middle">${xml(requested ? '请求：' + requested : '')}</text><text display="${annotation.details ? 'inline' : 'none'}" stroke="none" fill="#354b62" y="${nameY + 34}" text-anchor="middle">${xml(actual ? '内核：' + actual : '')}</text></g>`;
 }

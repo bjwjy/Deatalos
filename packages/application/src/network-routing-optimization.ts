@@ -1,3 +1,4 @@
+import { connectionGraph } from '@hyd/engine';
 import {
   diagnostic,
   isNetworkActuatorType,
@@ -7,6 +8,9 @@ import {
   type Result,
 } from '@hyd/domain';
 import { branchEndpointKey, networkBranchConnectionGroups } from './network-branch-geometry.js';
+import { chooseArrangementLabelOffsets, type ArrangementLabelOffsets } from './network-arrangement-labels.js';
+import { alignWorkLinePairs } from './network-work-line-alignment.js';
+import { hasOpenPortDetour, improvesReadability } from './network-routing-readability.js';
 import { annotationBoxes, structuredBranchLayouts } from './network-layout-assemblies.js';
 import { arrangementOrientations } from './network-layout-orientation.js';
 import { planNetworkComponentPositions, planNetworkJunctionPositions } from './network-layout-placement.js';
@@ -21,6 +25,22 @@ export interface OptimizedNetworkDrawing {
   readonly metrics: NetworkRoutingScore;
   readonly method: string;
   readonly trials: number;
+  readonly labelOffsets?: ArrangementLabelOffsets;
+}
+/** Upgrade a saved arrangement in place. A fresh placement search could move
+ * unrelated components or branches in a drawing that the user already arranged. */
+export function refineSavedWorkLines(
+  project: NetworkProject,
+  geometry: TreeGeometry,
+  paths: ReadonlyMap<string, readonly Point[]>,
+  labelOffsets: ArrangementLabelOffsets,
+) {
+  const graph = connectionGraph(project);
+  if (!graph.ok) return { paths, labelOffsets };
+  const groups = new Map(graph.value.nets.flatMap((net) => net.connectionIds.map((id) => [id, net.id] as const)));
+  const { drawing, metrics } = inspectDrawingPaths(project, geometry, paths, groups, false);
+  const next = alignWorkLinePairs({ drawing, metrics, method: 'saved', trials: 0, labelOffsets }, geometry);
+  return { paths: next.drawing.paths, labelOffsets: next.labelOffsets ?? labelOffsets };
 }
 function better(a: OptimizedNetworkDrawing, b: OptimizedNetworkDrawing | null): boolean {
   return (
@@ -95,6 +115,7 @@ export function optimizeNetworkDrawing(
   project: NetworkProject,
   geometry: TreeGeometry,
   kind: 'arrangement' | 'routing',
+  refinePortDetours = true,
 ): Result<OptimizedNetworkDrawing> {
   const branches = project.design.components.filter((c) => isNetworkActuatorType(c.typeId)).length;
   if (
@@ -108,17 +129,18 @@ export function optimizeNetworkDrawing(
     // Prioritize a legal shared supply/return layout. A tight drawing may need
     // shorter leads, but that should not make it give up its shared trunks.
     for (const lead of [24, 0]) {
-      const shared = optimizeCandidates(project, geometry, kind, lead);
+      const shared = optimizeCandidates(project, geometry, kind, refinePortDetours, lead);
       if (shared.ok) return shared;
     }
   }
-  return optimizeCandidates(project, geometry, kind);
+  return optimizeCandidates(project, geometry, kind, refinePortDetours);
 }
 
 function optimizeCandidates(
   project: NetworkProject,
   geometry: TreeGeometry,
   kind: 'arrangement' | 'routing',
+  refinePortDetours: boolean,
   busPortLead?: number,
 ): Result<OptimizedNetworkDrawing> {
   const layouts: { project: NetworkProject; label: string }[] = [];
@@ -146,12 +168,17 @@ function optimizeCandidates(
     busPortLead !== undefined ||
     (project.design.components.filter((c) => isNetworkActuatorType(c.typeId)).length >= 4 &&
       !project.design.components.some((c) => c.typeId === 'pressure-reducing' || c.typeId === 'sequence-valve'));
-  function evaluate(layout: (typeof layouts)[number], crossingCost: number, reverse: boolean) {
+  function evaluate(
+    layout: (typeof layouts)[number],
+    crossingCost: number,
+    reverse: boolean,
+    heuristicWeight: 1 | 1.3 = 1,
+  ) {
     trials++;
     const routed = routeHydraulicTrees(layout.project, geometry, {
       junctions: kind === 'arrangement' ? 'follow' : 'preserve',
       reverse,
-      searchPolicy: { crossingCost, maximumExpanded: 24000, maximumGrid: 32000 },
+      searchPolicy: { heuristicWeight, crossingCost, maximumExpanded: 24000, maximumGrid: 32000 },
       buses: ordinaryParallel ? networkLayoutBuses(layout.project) : [],
       ...(busPortLead === undefined ? {} : { busPortLead }),
     });
@@ -247,6 +274,31 @@ function optimizeCandidates(
       });
     }
   }
+  if (
+    refinePortDetours &&
+    kind === 'arrangement' &&
+    allIdeal &&
+    best &&
+    !best.method.endsWith(':avoid') &&
+    hasOpenPortDetour(best.drawing.project, best.drawing.paths, geometry)
+  ) {
+    const extra = evaluate(
+      { project: best.drawing.project, label: 'aligned-port-refinement' },
+      preferredPolicy.crossingCost,
+      preferredPolicy.reverse,
+      1.3,
+    );
+    if (extra && improvesReadability(best, extra)) {
+      const labelOffsets = chooseArrangementLabelOffsets(
+        extra.drawing.project,
+        best.drawing.paths,
+        extra.drawing.paths,
+      );
+      if (labelOffsets) best = { ...extra, labelOffsets };
+    }
+  }
+  if (refinePortDetours && kind === 'arrangement' && allIdeal && best && !best.method.endsWith(':avoid'))
+    best = alignWorkLinePairs(best, geometry);
   return best
     ? { ok: true, value: { ...best, trials } }
     : {

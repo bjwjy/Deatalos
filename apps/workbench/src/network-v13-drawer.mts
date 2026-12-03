@@ -46,4 +46,5 @@ export function setupNetworkDrawer(): void {
   workspace.classList.toggle('sidebar-hidden', !requested);
   settle();
   button.setAttribute('aria-expanded', String(requested));
+  button.hidden = false;
 }

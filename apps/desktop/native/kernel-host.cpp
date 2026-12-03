@@ -22,12 +22,28 @@ static void writeJsonString(const std::string &value) {
     std::cout << '"';
 }
 
+// Only a finite, explicitly classified pressure-floor event may be omitted
+// from an already full detail list without changing its recovery decision.
+static bool isFinitePressureFloor(const std::string &message) {
+    const std::string marker = " : HYD_PRESSURE ";
+    const auto start = message.find(marker);
+    if (start == std::string::npos) return false;
+    std::istringstream fields(message.substr(start + marker.size()));
+    std::string port, reason, trailing;
+    double pressure = 0;
+    return (fields >> port >> reason >> pressure) && reason == "below_floor" &&
+        std::isfinite(pressure) && pressure <= 0 && !(fields >> trailing);
+}
+
 int main(int argc, char **argv) {
     HopsanEssentials core;
     ComponentSystem *system = nullptr;
     std::map<std::string, Component*> components;
     struct MultiStart { std::string id, port, quantity; double value; };
     std::vector<MultiStart> multiStarts;
+    struct PressureProbe { const double *value; double peak, time; };
+    std::vector<PressureProbe> probes;
+    std::map<const double*, size_t> probeIndex;
     bool initialized = false;
     double nativeStep = 0, acceptedTime = 0, observedTime = 0;
     unsigned long long nativeSteps = 0;
@@ -41,10 +57,12 @@ int main(int argc, char **argv) {
             std::cerr << type.c_str() << ": " << message.c_str() << std::endl;
             const std::string detail = message.c_str();
             const auto stopped = detail.find("Simulation was stopped at t=");
-            if (failureDetails.size() < 8 &&
-                (type=="error" || type=="fatal" ||
-                 (stopped != std::string::npos && detail.find(" : ", stopped) != std::string::npos)))
-                failureDetails.push_back(detail.substr(0, 512));
+            if (type=="error" || type=="fatal" ||
+                (stopped != std::string::npos && detail.find(" : ", stopped) != std::string::npos)) {
+                if (failureDetails.size() < 8) failureDetails.push_back(detail.substr(0, 512));
+                else if (type=="error" || type=="fatal" || !isFinitePressureFloor(detail))
+                    failureDetails.back() = detail.substr(0, 512);
+            }
         }
         return error;
     };
@@ -67,6 +85,7 @@ int main(int argc, char **argv) {
             if(op == "new") {
                 if(system) { if(initialized) system->finalize(); core.removeComponent(system); }
                 system = core.createComponentSystem();
+                probes.clear(); probeIndex.clear();
                 components.clear(); multiStarts.clear(); initialized=false;
                 double step; if(!(in >> step) || !std::isfinite(step) || step<=0) throw std::runtime_error("invalid_step");
                 system->setDesiredTimestep(step);
@@ -116,7 +135,17 @@ int main(int argc, char **argv) {
                 const double budget=1e-8+std::abs(t)*1e-12;
                 const auto steps=std::llround((t-acceptedTime)/nativeStep);
                 if(steps<0 || std::abs(t-acceptedTime-steps*nativeStep)>budget) throw std::runtime_error("off_grid_time");
-                system->simulate(t);
+                // Observe the same fixed native steps used by the solver. Keep one maximum per
+                // distinct pressure node for this interval, independently of display sampling.
+                for (auto &probe:probes) probe.peak=0;
+                for (long long i=0; i<steps && !system->wasSimulationAborted(); ++i) {
+                    system->simulate(system->getTime()+nativeStep);
+                    for (auto &probe:probes) {
+                        const double p=*probe.value;
+                        if (!std::isfinite(p)) throw std::runtime_error("nonfinite_result");
+                        if (p>probe.peak) { probe.peak=p; probe.time=system->getTime(); }
+                    }
+                }
                 if(system->wasSimulationAborted()) throw std::runtime_error("simulation_aborted");
                 const double raw=system->getTime();
                 if(!std::isfinite(raw) || std::abs(raw-t)>budget || std::llround((raw-acceptedTime)/nativeStep)!=steps)
@@ -140,13 +169,21 @@ int main(int argc, char **argv) {
                 if(!initialized) throw std::runtime_error("not_initialized");
                 const double time=observedTime;
                 std::vector<double> values;
+                std::vector<std::pair<size_t,size_t>> high;
                 while(in >> id) {
                     if(!(in >> name >> value) || values.size()>=512) throw std::runtime_error("invalid_frame");
                     auto port=components.at(id)->getPort(name.c_str());
                     if(!port) throw std::runtime_error("unknown_port");
                     const int dataId=port->getNodeDataIdFromName(value.c_str());
                     if(dataId<0) throw std::runtime_error("unknown_variable");
-                    const double v=*port->getNodeDataPtr(dataId);
+                    const double *data=port->getNodeDataPtr(dataId);
+                    const double v=*data;
+                    if (value=="Pressure" || (value=="Value" && (name=="chamberA" || name=="chamberB"))) {
+                        auto inserted=probeIndex.emplace(data,probes.size());
+                        if (inserted.second) probes.push_back({data,v,time});
+                        const size_t index=inserted.first->second;
+                        if (probes[index].peak>70e6) high.emplace_back(values.size(),index);
+                    }
                     if(!std::isfinite(v)) throw std::runtime_error("nonfinite_result");
                     values.push_back(v);
                 }
@@ -154,7 +191,17 @@ int main(int argc, char **argv) {
                 if(messages()) throw std::runtime_error("kernel_error");
                 std::cout << "{\"ok\":true,\"time\":" << time << ",\"values\":[";
                 for(size_t i=0; i<values.size(); ++i) { if(i) std::cout << ','; std::cout << values[i]; }
-                std::cout << "]}" << std::endl; continue;
+                std::cout << ']';
+                if (!high.empty()) {
+                    std::cout << ",\"pressurePeaks\":[";
+                    for (size_t i=0;i<high.size();++i) {
+                        if (i) std::cout << ',';
+                        const auto &probe=probes[high[i].second];
+                        std::cout << '[' << high[i].first << ',' << probe.peak << ',' << probe.time << ']';
+                    }
+                    std::cout << ']';
+                }
+                std::cout << '}' << std::endl; continue;
             } else if(op == "write" || op == "read") {
                 in >> id >> name >> value;
                 if(!initialized) throw std::runtime_error("not_initialized");

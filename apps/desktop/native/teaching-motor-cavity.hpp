@@ -5,6 +5,7 @@
 // This adaptation adds an inventory state and explicit zero-impedance handling.
 #pragma once
 #include "ComponentEssentials.h"
+#include "teaching-port-diagnostic.hpp"
 #include "ComponentUtilities.h"
 #include <algorithm>
 #include <array>
@@ -25,6 +26,9 @@ class HydraulicTeachingMotorVolume : public hopsan::ComponentC {
     std::vector<teaching_cavity::OilTerminal> terminals;
     double inventory=0;
     bool lowPressure=false;
+    bool stopAtFloor=false;
+    bool supplyPump=false;
+    double *availableFlow;
 
     double liquidImpedance() const {
         return double(terminals.size()) * *bulk / (2 * *volume) * mTimestep / (1 - *damping);
@@ -33,6 +37,9 @@ public:
     static hopsan::Component *Creator() { return new HydraulicTeachingMotorVolume; }
     void configure() {
         port=addPowerMultiPort("P1", "NodeHydraulic");
+        addConstant("supplyPump","A single pump draws from this inventory","",false,supplyPump);
+        addOutputVariable("availableFlow","Liquid available to pump this substep","m^3/s",0,&availableFlow);
+        addConstant("stopAtFloor","Report low pressure before accepting a liquid-only step","",false,stopAtFloor);
         addInputVariable("V", "Declared oil volume", "m^3", 1e-4, &volume);
         addInputVariable("Beta_e", "Oil bulk modulus", "Pa", 1e9, &bulk);
         addInputVariable("alpha", "Liquid TLM damping", "-", .1, &damping);
@@ -65,6 +72,7 @@ public:
         }
         const double average=sum/double(count);
         inventory=average * *volume / *bulk;
+        publishPumpSupply(supplyPump, inventory, *volume, mTimestep, *availableFlow);
         lowPressure=average<=0;
         *cavity=std::max(0.0, -inventory);
         for (const auto &terminal : terminals) {
@@ -88,11 +96,18 @@ public:
             touchesFloor=touchesFloor || *terminal.pressure<=0;
         }
         inventory+=mTimestep*sumFlow;
-        if (!std::isfinite(inventory) || inventory<=-*volume) {
+        if (!publishPumpSupply(supplyPump, inventory, *volume, mTimestep, *availableFlow) &&
+            exhaustedOilVolume(*this, "H", inventory, *volume)) return;
+        if (!std::isfinite(inventory)) {
             stopSimulation("Motor cavity outside declared fixed-volume inventory domain");
             return;
         }
         const double pressure=std::max(0.0, inventory) * *bulk / *volume;
+        if (stopAtFloor && (inventory<=0 || touchesFloor)) {
+            HydraulicPortFault fault;
+            fault.observe("P1", inventory<=0 ? inventory * *bulk / *volume : 0, sumFlow, 0, true);
+            if (fault.stop(*this)) return;
+        }
         *cavity=std::max(0.0, -inventory);
         if (lowPressure) {
             // Resume the liquid waves only when their local pressure spread
@@ -186,8 +201,14 @@ public:
         const double pa=limitedA ? 0 : pa0+coupling*za*qa;
         const double pb=limitedB ? 0 : pb0-coupling*zb*qa;
         const double flow=qa-cl*(pa-pb);
-        if (!std::isfinite(omega) || !std::isfinite(rotor.valueSecond()) ||
-            !std::isfinite(flow) || !std::isfinite(pa) || !std::isfinite(pb) || pa<0 || pb<0) {
+        HydraulicPortFault fault;
+        fault.observe("P1", pa, flow);
+        fault.observe("P2", pb, -flow);
+        if (!std::isfinite(omega) || !std::isfinite(rotor.valueSecond())) {
+            stopSimulation("Cavity motor produced a non-finite state"); return;
+        }
+        if (fault.stop(*this)) return;
+        if (pa<0 || pb<0) {
             stopSimulation("Cavity motor produced a non-finite state");
             return;
         }

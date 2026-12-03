@@ -3,7 +3,10 @@
   "version": "0.8.0",
   "private": true,
   "type": "module",
-  "exports": "./dist/index.js",
+  "exports": {
+    ".": "./dist/index.js",
+    "./network-layout": "./dist/network-layout.js"
+  },
   "types": "./dist/index.d.ts",
   "dependencies": {
     "@hyd/domain": "0.2.0",

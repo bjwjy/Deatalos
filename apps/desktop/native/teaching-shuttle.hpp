@@ -1,5 +1,6 @@
 #pragma once
 #include "ComponentEssentials.h"
+#include "teaching-port-diagnostic.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -10,6 +11,9 @@ class HydraulicTeachingShuttle : public hopsan::ComponentQ {
     const bool requireBoth;
     std::array<hopsan::Port*,3> ports{};
     std::array<double*,3> p{}, q{}, c{}, z{};
+    std::array<double,2> lineR{};
+    std::array<hopsan::Port*,2> faces{};
+    std::array<double*,2> faceP{}, faceQ{};
     double *maximumArea, *coefficient, *density, *transition;
     double *minimumInlet=nullptr, *activationBand=nullptr;
     struct State { double qa, qb, pa, pb, pc; };
@@ -21,18 +25,19 @@ class HydraulicTeachingShuttle : public hopsan::ComponentQ {
     State atFraction(double f, double opening) const {
         const double k = *coefficient * *maximumArea * opening * std::sqrt(2 / *density);
         const double ca = *c[0], cb = *c[1], cc = *c[2];
+        const double za = *z[0]+lineR[0], zb = *z[1]+lineR[1];
         double low = cc, high = std::max(cc, std::max(ca, cb));
         if (*z[2] > 0) {
             for (int i=0; i<36; ++i) {
                 const double pc = (low + high) / 2;
-                const double sum = inflow(ca-pc,*z[0],f*k) + inflow(cb-pc,*z[1],(1-f)*k);
+                const double sum = inflow(ca-pc,za,f*k) + inflow(cb-pc,zb,(1-f)*k);
                 if (pc < cc + *z[2]*sum) low = pc;
                 else high = pc;
             }
         } else high = cc;
         const double pc = (low+high)/2;
-        const double qa = inflow(ca-pc,*z[0],f*k), qb = inflow(cb-pc,*z[1],(1-f)*k);
-        return {qa, qb, ca-*z[0]*qa, cb-*z[1]*qb, cc+*z[2]*(qa+qb)};
+        const double qa = inflow(ca-pc,za,f*k), qb = inflow(cb-pc,zb,(1-f)*k);
+        return {qa, qb, ca-za*qa, cb-zb*qb, cc+*z[2]*(qa+qb)};
     }
     State select(double opening) const {
         State state=atFraction(1,opening);
@@ -73,6 +78,10 @@ public:
         ports[0]=addPowerPort("A", "NodeHydraulic");
         ports[1]=addPowerPort("B", "NodeHydraulic");
         ports[2]=addPowerPort("C", "NodeHydraulic");
+        for (int i=0; i<2; ++i) {
+            addConstant(i ? "lineRB" : "lineRA", "Series inlet pipe resistance", "Pa s/m^3", 0.0, lineR[i]);
+            faces[i]=addPowerPort(i ? "FaceB" : "FaceA", "NodeHydraulic", "", hopsan::Port::NotRequired);
+        }
         addInputVariable("area", "Total open seat area", "m^2", 1e-5, &maximumArea);
         addInputVariable("Cq", "Discharge coefficient", "", .67, &coefficient);
         addInputVariable("rho", "Oil density", "kg/m^3", 870, &density);
@@ -83,6 +92,10 @@ public:
         }
     }
     void initialize() {
+        for (int i=0; i<2; ++i) {
+            faceP[i]=getSafeNodeDataPtr(faces[i],hopsan::NodeHydraulic::Pressure);
+            faceQ[i]=getSafeNodeDataPtr(faces[i],hopsan::NodeHydraulic::Flow);
+        }
         for (int i=0; i<3; ++i) {
             p[i]=getSafeNodeDataPtr(ports[i],hopsan::NodeHydraulic::Pressure);
             q[i]=getSafeNodeDataPtr(ports[i],hopsan::NodeHydraulic::Flow);
@@ -102,10 +115,17 @@ public:
             }
         }
         const State s=requireBoth ? enabledFlow() : select(1);
-        if (!(std::isfinite(s.qa+s.qb) && s.pa >= -1e-5 && s.pb >= -1e-5 && s.pc >= -1e-5)) {
-            stopSimulation("Shuttle outside non-cavitating domain"); return;
-        }
-        *p[0]=s.pa; *p[1]=s.pb; *p[2]=s.pc;
+        HydraulicPortFault fault;
+        fault.observe(lineR[0] ? "FaceA" : "A", s.pa, -s.qa);
+        fault.observe(lineR[1] ? "FaceB" : "B", s.pb, -s.qb);
+        fault.observe("C", s.pc, s.qa+s.qb);
+        if (fault.stop(*this)) return;
         *q[0]=-s.qa; *q[1]=-s.qb; *q[2]=s.qa+s.qb;
+        *p[2]=s.pc;
+        for (int i=0; i<2; ++i) {
+            *p[i]=*c[i]+*z[i]* *q[i];
+            *faceP[i]=i ? s.pb : s.pa;
+            *faceQ[i]=*q[i];
+        }
     }
 };

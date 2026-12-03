@@ -1035,6 +1035,7 @@ export function createNetworkCanvas(hooks: CanvasHooks) {
     return had;
   }
   return {
+    drawingRoute: renderer.route,
     currentRoute,
     addRouteBend,
     selectRoute(id: string, bend: number | null) {

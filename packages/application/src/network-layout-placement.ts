@@ -155,6 +155,7 @@ function branches(
   distances: ReadonlyMap<string, number>;
   seeds: readonly string[];
   staged: ReadonlySet<string>;
+  verticalBranches: boolean;
 } {
   const components = new Map(project.design.components.map((c) => ['c:' + c.id, c]));
   const adjacency = new Map<string, Set<string>>();
@@ -222,8 +223,9 @@ function branches(
       distances.set(id, value.distance);
     }
   }
+  const verticalBranches = policy === 'compact' && seeds.length > 1 && networkLayoutBuses(project).length >= 2;
   if (policy === 'compact') {
-    const work = networkLayoutWorkStages(project);
+    const work = networkLayoutWorkStages(project, verticalBranches ? 2 : 1);
     for (const [id, { actuator, depth }] of work.rows) {
       owners.set(id, actuator);
       distances.set(id, depth);
@@ -234,7 +236,7 @@ function branches(
       distances.delete(id);
     }
   }
-  return { owners, distances, seeds, staged };
+  return { owners, distances, seeds, staged, verticalBranches };
 }
 
 /** Pure placement policy behind the existing layout preview/transaction boundary. No topology or route editing. */
@@ -251,7 +253,7 @@ export function planNetworkComponentPositions(
   const graph = branches(project, policy),
     rows = new Map<number, string[]>(),
     branchRows = new Map<string, Map<number, string[]>>();
-  const verticalBranches = policy === 'compact' && graph.seeds.length > 1 && networkLayoutBuses(project).length >= 2;
+  const { verticalBranches } = graph;
   const branchDepth = (c: NetworkProject['design']['components'][number], owner: string): number => {
     if (!verticalBranches || graph.staged.has(c.id)) return graph.distances.get(c.id) ?? 0;
     if (c.typeId === 'valve') return 2;
@@ -301,7 +303,7 @@ export function planNetworkComponentPositions(
           ? owner
             ? ['volume', 'tank'].includes(c.typeId)
               ? -1
-              : c.typeId === 'check-valve'
+              : c.typeId === 'check-valve' && !graph.staged.has(c.id)
                 ? 0
                 : branchDepth(c, owner)
             : compactControlDepth + 1 + (sharedTypes[c.typeId] ?? 0)

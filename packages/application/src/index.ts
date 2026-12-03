@@ -833,3 +833,6 @@ export { parseNetworkOnlineControlBatch, networkFlowCorrection } from './network
 export type { NetworkOnlineControl, NetworkFlowRegulatorView } from './network-flow-regulation.js';
 
 export { NetworkToolCurves, type NetworkToolCurve } from './network-tool-curves.js';
+
+export { networkArrangementLabelOffsets } from './network-arrangement-labels.js';
+export { networkComponentNameBox, networkComponentNameTextWidth } from './network-layout-assemblies.js';

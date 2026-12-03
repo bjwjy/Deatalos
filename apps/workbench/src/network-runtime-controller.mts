@@ -223,6 +223,22 @@ export function createNetworkRuntime(hooks: RuntimeHooks, transport = { requestR
         notifiedRun = null;
         hooks.lowPressureChanged?.(null);
       }
+      const event = incoming.diagnostics.find(
+        (d) => d.code === 'OVERPRESSURE_WARNING' || d.code === 'OVERPRESSURE_RECORDED',
+      );
+      if (incoming.status === 'ready' && event) {
+        const previous =
+          runtime?.identity?.simulationSessionId === incoming.identity.simulationSessionId
+            ? runtime.diagnostics.find((d) => d.code === 'OVERPRESSURE_WARNING' || d.code === 'OVERPRESSURE_RECORDED')
+            : undefined;
+        // A short excursion can start and end between two desktop polls.
+        if (
+          !previous ||
+          (previous.code === 'OVERPRESSURE_RECORDED' &&
+            (event.code === 'OVERPRESSURE_WARNING' || previous.message !== event.message))
+        )
+          hooks.toast('超压提示 · ' + event.message);
+      }
       runtime = incoming;
       if (runtime?.status !== 'ready') recordCapture = null;
     }

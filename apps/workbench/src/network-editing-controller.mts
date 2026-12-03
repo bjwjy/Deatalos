@@ -14,7 +14,7 @@ interface EditingHooks {
   editor(): NetworkDraftSession;
   canvas: NetworkCanvas;
   fileBusy(): boolean;
-  mutate(candidate: unknown, physical?: boolean): boolean;
+  mutate(candidate: unknown, physical?: boolean, beforeRender?: () => void): boolean;
   render(): void;
   uid(prefix: string): string;
   toast(message: string): void;
@@ -124,13 +124,19 @@ export function createNetworkEditing(hooks: EditingHooks) {
       const identity = JSON.stringify(read.value);
       const offset = identity === clipboardIdentity ? pasteOffset : 0;
       const source = read.value.document;
-      const plan = planNetworkPaste(owner.document, read.value, hooks.canvas.pastePoint(offset), {
-        components: source.design.components.map(() => hooks.uid('component')),
-        nodes: source.design.nodes.map(() => hooks.uid('node')),
-        connections: source.design.connections.map(() => hooks.uid('edge')),
-        texts: (source.layout.texts ?? []).map(() => hooks.uid('text')),
-        probes: (source.controlProbes ?? []).map(() => hooks.uid('gauge')),
-      });
+      const plan = planNetworkPaste(
+        owner.document,
+        read.value,
+        hooks.canvas.pastePoint(offset),
+        {
+          components: source.design.components.map(() => hooks.uid('component')),
+          nodes: source.design.nodes.map(() => hooks.uid('node')),
+          connections: source.design.connections.map(() => hooks.uid('edge')),
+          texts: (source.layout.texts ?? []).map(() => hooks.uid('text')),
+          probes: (source.controlProbes ?? []).map(() => hooks.uid('gauge')),
+        },
+        hooks.canvas.drawingRoute,
+      );
       if (!plan.ok) {
         hooks.diagnostics(plan.diagnostics);
         return;
@@ -139,13 +145,12 @@ export function createNetworkEditing(hooks: EditingHooks) {
         !hooks.mutate(
           plan.value.document,
           plan.value.selection.some((item) => item.kind !== 'text' && item.kind !== 'probe'),
+          () => hooks.canvas.select([...plan.value.selection]),
         )
       )
         return;
       clipboardIdentity = identity;
       pasteOffset = offset + 24;
-      hooks.canvas.select([...plan.value.selection]);
-      hooks.render();
       boardElement().focus({ preventScroll: true });
       hooks.toast(
         plan.value.selection.every((item) => item.kind === 'probe')

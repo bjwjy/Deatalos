@@ -48,6 +48,11 @@ await writeFile(
 // ESM modules keep package public imports explicit, rewritten only at browser composition.
 const { readdir } = await import('node:fs/promises');
 const packageNames = ['domain', 'project-io', 'engine', 'engineering', 'application'];
+function publicModuleFile(target) {
+  if (target === 'application/network-layout') return target + '.js';
+  if (!packageNames.includes(target)) throw new Error(`Unexpected public module: ${target}`);
+  return target + '/index.js';
+}
 // Main uses the same public ESM packages without runtime node_modules dependencies.
 const hostModules = path.join(root, 'apps/desktop/dist/model');
 await mkdir(hostModules, { recursive: true });
@@ -59,10 +64,7 @@ for (const name of packageNames) {
     if (!file.endsWith('.js')) continue;
     const code = (await readFile(path.join(root, 'packages', name, 'dist', file), 'utf8')).replace(
       /(['"])@hyd\/([^'"]+)\1/g,
-      (_match, quote, target) => {
-        if (!packageNames.includes(target)) throw new Error(`Unexpected browser dependency: ${target}`);
-        return `${quote}../${target}/index.js${quote}`;
-      },
+      (_match, quote, target) => `${quote}../${publicModuleFile(target)}${quote}`,
     );
     await writeFile(path.join(destination, file), code);
     await mkdir(path.join(hostModules, name), { recursive: true });
@@ -76,7 +78,7 @@ for (const file of await readdir(path.join(root, 'apps/desktop/dist'))) {
     hostFile,
     (await readFile(hostFile, 'utf8')).replace(
       /(['"])@hyd\/([^'"]+)\1/g,
-      (_match, quote, name) => `${quote}./model/${name}/index.js${quote}`,
+      (_match, quote, target) => `${quote}./model/${publicModuleFile(target)}${quote}`,
     ),
   );
 }
@@ -88,10 +90,7 @@ const workbenchModules = [...rendererResources().keys()]
 for (const file of workbenchModules) {
   const code = (await readFile(path.join(root, 'apps/workbench/dist', file), 'utf8')).replace(
     /(['"])@hyd\/([^'"]+)\1/g,
-    (_match, quote, target) => {
-      if (!packageNames.includes(target)) throw new Error(`Unexpected bridge dependency: ${target}`);
-      return `${quote}./modules/${target}/index.js${quote}`;
-    },
+    (_match, quote, target) => `${quote}./modules/${publicModuleFile(target)}${quote}`,
   );
   await writeFile(path.join(output, file), code);
 }
@@ -155,7 +154,7 @@ await mkdir(path.join(root, 'apps/desktop/dist/agent'), { recursive: true });
 await (await import('./build-tool-client.mjs')).buildToolClient();
 // Retire known generated clients from incremental builds.
 for (const name of ['HydraulicTool.exe', 'Invoke-HydraulicTool.ps1'])
-  await rm(path.join(root, 'apps/desktop/dist/agent', name), {force:true});
+  await rm(path.join(root, 'apps/desktop/dist/agent', name), { force: true });
 if (!process.argv.includes('--no-native')) await (await import('./stage-kernel-e00d.mjs')).stageKernel();
 
 await mkdir(path.join(root, 'apps/desktop/dist/third-party'), { recursive: true });

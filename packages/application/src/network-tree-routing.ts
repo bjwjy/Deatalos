@@ -1,5 +1,7 @@
 import { connectionGraph } from '@hyd/engine';
 import { diagnostic, networkPortAnchor, type NetworkEndpoint, type NetworkProject, type Result } from '@hyd/domain';
+import { planWorkLineReuse, rememberWorkLine, reuseWorkLine } from './network-work-line-reuse.js';
+import { drawingSegmentClear, indexDrawingObstacles } from './network-routing-axis-index.js';
 import { shortestTreeAttachment, type TreeSearchPolicy } from './network-tree-search.js';
 import {
   compactTreePath,
@@ -117,14 +119,19 @@ export function routeHydraulicTrees(
       .map((t) => ({ kind: 'port' as const, componentId: t.ownerId, portId: t.portId })),
   }));
   nets.sort((a, b) => (options.reverse ? -1 : 1) * (a.ends.length - b.ends.length) || a.id.localeCompare(b.id));
+  const work = geometry.clear === drawingSegmentClear ? planWorkLineReuse(nets, project, types) : undefined;
   const paths = new Map<string, readonly Point[]>(),
     nodes = new Map(project.layout.nodes.map((n) => [n.nodeId, n])),
     occupied: Track[] = [];
+  // Each completed net contributes fixed corner and junction obstacles to later nets.
+  const completedNetBoxes: Box[] = [];
+  let indexedTracks = 0;
   let searches = 0,
     expanded = 0;
   for (const net of nets) {
     if (!net.connectionIds.length) continue;
     const bus = options.buses?.find((b) => net.connectionIds.some((id) => b.connectionIds.has(id)));
+    const slot = bus ? undefined : work?.get(net.id);
     const terminals: Terminal[] = [];
     for (const end of net.ends) {
       const lead = bus && types.get(end.componentId) === 'valve' ? options.busPortLead : undefined;
@@ -151,7 +158,10 @@ export function routeHydraulicTrees(
     const root = required(terminals[0]),
       pending = terminals.slice(1),
       tracks = segments([root.p, root.exit]).filter(({ from, to }) => !samePoint(from, to));
-    const blocked = [...boxes, ...foreignObstacles(occupied)];
+    for (const box of foreignObstacles(occupied.slice(indexedTracks))) completedNetBoxes.push(box);
+    indexedTracks = occupied.length;
+    const blocked = [...boxes, ...completedNetBoxes];
+    const clearAttachment = geometry.clear === drawingSegmentClear ? indexDrawingObstacles(blocked) : geometry.clear;
     for (const t of terminals)
       if (
         !geometry.clear(
@@ -168,7 +178,7 @@ export function routeHydraulicTrees(
       const tap = { x: root.exit.x, y: bus.y };
       searches++;
       const link = shortestTreeAttachment(root.exit, [{ from: tap, to: tap }], blocked, occupied, {
-        clear: geometry.clear,
+        clear: clearAttachment,
         ...options.searchPolicy,
       });
       expanded += link.expanded ?? 0;
@@ -176,6 +186,11 @@ export function routeHydraulicTrees(
       tracks.push(...segments(link.points));
       if (!samePoint(left, right)) tracks.push({ from: left, to: right });
     }
+    // The outlet lead is unavoidable in the final price of this terminal.
+    // Keep the existing visitation order so equal-cost choices stay deterministic.
+    const policy = options.searchPolicy;
+    const nonnegative =
+      (policy?.bendCost ?? 24) >= 0 && (policy?.crossingCost ?? 512) >= 0 && (policy?.nearWeight ?? 2) >= 0;
     const attach = (items: Terminal[]): boolean => {
       while (items.length) {
         const targetTracks = tracks.length ? tracks : [{ from: root.exit, to: root.exit }];
@@ -188,15 +203,19 @@ export function routeHydraulicTrees(
         let selected: { t: Terminal; points: readonly Point[]; cost: number } | null = null;
         for (const { t, lower } of candidates) {
           if (selected && lower >= selected.cost) break;
+          const lead = distance(t.p, t.exit);
+          if (selected && nonnegative && lower + lead >= selected.cost) continue;
           searches++;
           const result = shortestTreeAttachment(t.exit, targetTracks, blocked, occupied, {
-            clear: geometry.clear,
+            clear: clearAttachment,
             direction: samePoint(t.p, t.exit) ? 0 : t.p.x === t.exit.x ? 2 : 1,
             ...options.searchPolicy,
           });
           expanded += result.expanded ?? 0;
           if (!result.ok) continue;
-          const cost = result.cost + distance(t.p, t.exit),
+          if (slot?.primary && t.end.kind === 'port' && samePoint(required(result.points.at(-1)), root.exit))
+            rememberWorkLine(slot, result.points, t.end.componentId === slot.upstream);
+          const cost = result.cost + lead,
             points = compactTreePath([t.p, ...result.points]);
           if (!selected || cost < selected.cost) selected = { t, points, cost };
         }
@@ -206,7 +225,20 @@ export function routeHydraulicTrees(
       }
       return true;
     };
-    if (!attach(pending)) return fail('找不到同网接力路径：' + net.id);
+    const other = pending[0];
+    const reused =
+      slot && other?.end.kind === 'port'
+        ? reuseWorkLine(
+            slot,
+            other.exit,
+            root.exit,
+            other.end.componentId === slot.upstream,
+            (a, b) => clearAttachment(a, b, blocked),
+            occupied,
+          )
+        : undefined;
+    if (other && reused) tracks.push(...segments(compactTreePath([other.p, ...reused])));
+    else if (!attach(pending)) return fail('找不到同网接力路径：' + net.id);
     if (options.junctions === 'preserve') {
       const pendingNodes: Terminal[] = [];
       for (const nodeId of net.nodeIds) {

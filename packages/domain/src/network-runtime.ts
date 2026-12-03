@@ -10,7 +10,7 @@ import {
 import { isTeachingActuatorType } from './network-actuators.js';
 import { exactNetworkReferences, nullableNumber, parseNetworkProject, readPosition } from './network-project.js';
 import { networkValvePositions } from './network-valve.js';
-import type { Result } from './model.js';
+import { limits, type Result } from './model.js';
 import type {
   MeasurementLocation,
   NetworkControl,
@@ -69,7 +69,7 @@ function controls(
   project: NetworkProject,
   complete: boolean,
 ): readonly NetworkControl[] {
-  const result = r.array(value, field, 30).map((v, i) => control(r, v, `${field}/${i}`, project));
+  const result = r.array(value, field, limits.networkComponents).map((v, i) => control(r, v, `${field}/${i}`, project));
   r.unique(
     result.map((c) => c.componentId),
     field,
@@ -152,6 +152,7 @@ export function requestNetworkControls(
 const quantityUnits = {
   pressure: 'Pa',
   'differential-pressure': 'Pa',
+  'chamber-pressure': 'Pa',
   'pressure-switch-state': '1',
   'control-voltage': 'V',
   'unloading-state': '1',
@@ -159,6 +160,7 @@ const quantityUnits = {
   'gas-volume': 'm³',
   'oil-volume': 'm³',
   'cavity-volume': 'm³',
+  'connected-cavity-volume': 'm³',
   'compression-energy': 'J',
   flow: 'm³/s',
   'core-flow': 'm³/s',
@@ -277,7 +279,7 @@ export function parseNetworkSnapshot(
   if (raw.initialization !== 'transient' && raw.initialization !== 'settled')
     r.fail('RESULT_INVALID', '/initialization', '必须明确初始化是否仍在过渡过程。');
   const appliedControls = controls(r, raw.appliedControls, '/appliedControls', project, true);
-  const states: NetworkState[] = r.array(raw.states, '/states', 30).map((value, i) => {
+  const states: NetworkState[] = r.array(raw.states, '/states', limits.networkComponents).map((value, i) => {
     const f = `/states/${i}`,
       head = r.object(value, f, [
         'componentId',
@@ -387,7 +389,7 @@ export function parseNetworkSnapshot(
       .filter((c) => c.motorDisplacementCurve?.enabled || c.externalMotorControl)
       .map((c) => c.id),
   ]);
-  const readings: NetworkReading[] = r.array(raw.readings, '/readings', 500).map((value, i) => {
+  const readings: NetworkReading[] = r.array(raw.readings, '/readings').map((value, i) => {
     const f = `/readings/${i}`,
       v = r.object(value, f, ['location', 'quantity', 'unit', 'value']);
     const head = r.object(v.location, `${f}/location`, ['kind', 'componentId', 'portId', 'nodeId', 'connectionId']);

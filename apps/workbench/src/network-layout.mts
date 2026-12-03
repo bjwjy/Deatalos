@@ -30,6 +30,7 @@ export function createNetworkLayout(hooks: LayoutHooks) {
     timer?: ReturnType<typeof setTimeout>;
   };
   let active: Job | undefined;
+  const verifiedArrangements = new WeakSet<NetworkProject>();
   const failure = (message: string): Extract<Result<never>, { readonly ok: false }> => ({
     ok: false,
     diagnostics: [diagnostic('LAYOUT_FAILED', '/layoutOperation', message)],
@@ -47,7 +48,7 @@ export function createNetworkLayout(hooks: LayoutHooks) {
     const label = arranging ? '正在整理，点击取消' : '整理';
     arrangeButton.setAttribute('aria-busy', String(arranging));
     arrangeButton.setAttribute('aria-label', label);
-    arrangeButton.dataset.tip = arranging ? label : '整理元件与连线（含手动线路）；可一次撤销';
+    arrangeButton.dataset.tip = arranging ? label : '点击整理一次元件与连线（含手动线路），可撤销';
     element('applyRouting').setAttribute('aria-busy', String(active?.kind === 'routing'));
   }
   function cancel(message: string): void {
@@ -64,6 +65,12 @@ export function createNetworkLayout(hooks: LayoutHooks) {
   function status(message: string): void {
     if (element('layoutStatus').textContent !== message) element('layoutStatus').textContent = message;
   }
+  function showUnchanged(kind: 'routing' | 'arrangement'): void {
+    hooks.canvas.fitAll(false);
+    const message = kind === 'arrangement' ? '当前元件布局无需整理。' : '当前自动连线无需整理；手动路径保持。';
+    status(message);
+    hooks.notify(message);
+  }
   async function execute(kind: 'routing' | 'arrangement'): Promise<void> {
     const name = kind === 'arrangement' ? '元件整理' : '自动布线';
     if (active?.kind === kind) {
@@ -77,6 +84,12 @@ export function createNetworkLayout(hooks: LayoutHooks) {
       return;
     }
     const editor = hooks.editor();
+    // An unchanged result creates no undo entry, so a saved legacy drawing
+    // can retain its original policy tag after an explicit quality check.
+    if (kind === 'arrangement' && verifiedArrangements.has(editor.document)) {
+      showUnchanged(kind);
+      return;
+    }
     let job: Job | undefined;
     try {
       const worker = new Worker('./network-layout-worker.mjs', { type: 'module' });
@@ -147,9 +160,8 @@ export function createNetworkLayout(hooks: LayoutHooks) {
         return;
       }
       if (!result.value.plan.changedIds.length) {
-        hooks.canvas.fitAll(false);
-        status(kind === 'arrangement' ? '当前元件布局无需整理。' : '当前自动连线无需整理；手动路径保持。');
-        hooks.notify(kind === 'arrangement' ? '当前元件布局无需整理。' : '当前自动连线无需整理；手动路径保持。');
+        if (kind === 'arrangement') verifiedArrangements.add(current.document);
+        showUnchanged(kind);
         return;
       }
       if (hooks.apply(result.value)) {

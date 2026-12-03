@@ -1,3 +1,4 @@
+import { portOilFields, readPortOilFields } from './network-port-oil.mjs';
 import { bindCylinderDiameters, cylinderDiameterFields } from './network-cylinder-diameters.mjs';
 import { bindEngineeringInputs, engineeringInputValue } from './network-engineering-inputs.mjs';
 import {
@@ -407,7 +408,7 @@ export function createNetworkProperties(hooks: PropertyHooks) {
       </dialog>`
       : '';
     $('properties').innerHTML =
-      `<div class="white-property-overview">${symbol}<strong>${esc(component.label)} · ${esc(componentDisplayName(component.typeId, def.id))}</strong></div><label><span>名称</span><input data-label value="${esc(component.label)}" maxlength="60"></label>${pressureControls}${controlSettings}<details open><summary>模型参数</summary>${paramFields}${cylinderAreas.length ? `<details><summary>${component.typeId === 'single-acting-cylinder' ? '有效面积' : '两腔有效面积'}</summary>${cylinderAreas.join('')}</details>` : ''}</details>${reliefControls}${rotaryProtectionFields}${outletFields}${flowStorageFields}<details><summary>设计初始条件</summary>${initialFields || '<p class="muted">此元件没有独立动态初态。</p>'}</details><details><summary>定义与模型技术详情</summary>${assumptions}<pre>${esc(def.id)} / ${def.version}\n${esc(component.model.id)} / ${esc(component.model.version)}</pre></details>${drawingFields(component.id)}<div class="white-property-actions">${presetControl}${curveButton}<button id="applyProperties" class="primary" type="button">应用</button></div>${curveDialog}`;
+      `<div class="white-property-overview">${symbol}<strong>${esc(component.label)} · ${esc(componentDisplayName(component.typeId, def.id))}</strong></div><label><span>名称</span><input data-label value="${esc(component.label)}" maxlength="60"></label>${pressureControls}${controlSettings}<details open><summary>模型参数</summary>${paramFields}${cylinderAreas.length ? `<details><summary>${component.typeId === 'single-acting-cylinder' ? '有效面积' : '两腔有效面积'}</summary>${cylinderAreas.join('')}</details>` : ''}</details>${reliefControls}${rotaryProtectionFields}${outletFields}${flowStorageFields}${portOilFields(component)}<details><summary>设计初始条件</summary>${initialFields || '<p class="muted">此元件没有独立动态初态。</p>'}</details><details><summary>定义与模型技术详情</summary>${assumptions}<pre>${esc(def.id)} / ${def.version}\n${esc(component.model.id)} / ${esc(component.model.version)}</pre></details>${drawingFields(component.id)}<div class="white-property-actions">${presetControl}${curveButton}<button id="applyProperties" class="primary" type="button">应用</button></div>${curveDialog}`;
     const root = $('properties');
     bindEngineeringInputs(root);
     bindCylinderDiameters(root);
@@ -572,7 +573,7 @@ export function createNetworkProperties(hooks: PropertyHooks) {
       combinedDutyPipeEligible(project, id);
     const steadySupport = original && steadyEligible(hooks.editor().document);
     $('properties').innerHTML =
-      `<strong>${esc(title)} · 物理管参数</strong><p>${draft ? '虚线为待提交草稿，不进入保存或计算。请填写来源明确的实际数值。' : '以下为已保存原值；预览或取消不会修改工程。'}</p><details open><summary>稳态核算与仿真条件</summary><p>在单泵有损吸油试验管、恒压源与单只蓄能器间的串联管、已支持的单泵管路、双泵共用回油干线或双泵合流母线接线完整后，可保存实际粗糙度和 K，用于当前设计稳态核算。瞬态仿真仍要求 L&gt;0、K=0、Re&lt;2000。绘图长度不作管长。</p></details>${support && !support.ok && !steadySupport ? '<p class="error">原值超出当前管路支持域，待核。</p>' : ''}${physicalPipeParameters.map((spec) => `<label><span>${esc(parameterDisplayName(spec.key))} <small>${esc(unitDisplayName(spec.unit))}</small></span><input type="number" step="any" data-engineering-unit="${esc(spec.unit)}" data-pipe-param="${esc(spec.key)}" aria-label="${esc(parameterDisplayName(spec.key))}" min="${spec.minimum}" max="${spec.maximum}" value="${original?.[spec.key] ?? ''}" placeholder="实际值"></label>`).join('')}<button id="previewPipe" class="wide">预览参数</button><p id="pipePreview" role="status">尚未预览；不会修改当前运行。</p><button id="applyPipe" class="wide primary" disabled>${draft ? '确认建立物理管' : '应用物理管参数'}</button><button id="cancelPipe" class="wide">取消修改</button><p class="muted">确认应用才增加物理修订、使旧结果失效；可撤销。不改变端点、模型与绘图路径。</p>`;
+      `<strong>${esc(title)} · 物理管参数</strong><p>${draft ? '虚线为待提交草稿，不进入保存或计算。请填写来源明确的实际数值。' : '以下为已保存原值；预览或取消不会修改工程。'}</p><details open><summary>稳态核算与仿真条件</summary><p>在单泵有损吸油试验管、恒压源与单只蓄能器间的串联管、已支持的单泵管路、双泵共用回油干线或双泵合流母线接线完整后，可保存实际粗糙度和 K，用于当前设计稳态核算。瞬态仿真仍要求 L&gt;0、K=0、Re&lt;2000。绘图长度不作管长。</p></details>${support && !support.ok && !steadySupport ? '<p class="error">原值超出当前管路支持域，待核。</p>' : ''}${physicalPipeParameters.map((spec) => `<label><span>${esc(parameterDisplayName(spec.key))} <small>${esc(unitDisplayName(spec.unit))}</small></span><input type="number" step="any" data-engineering-unit="${esc(spec.unit)}" data-pipe-param="${esc(spec.key)}" aria-label="${esc(parameterDisplayName(spec.key))}" min="${spec.minimum}" max="${spec.maximum}" value="${original?.[spec.key] ?? ''}" placeholder="实际值"></label>`).join('')}<label><span>低压模型 · 按实际管长和内径计入储油容积</span><input type="checkbox" id="pipeOilStorage" ${edge?.kind === 'pipe' && edge.oilStorage ? 'checked' : ''}></label><button id="previewPipe" class="wide">预览参数</button><p id="pipePreview" role="status">尚未预览；不会修改当前运行。</p><button id="applyPipe" class="wide primary" disabled>${draft ? '确认建立物理管' : '应用物理管参数'}</button><button id="cancelPipe" class="wide">取消修改</button><p class="muted">确认应用才增加物理修订、使旧结果失效；可撤销。不改变端点、模型与绘图路径。</p>`;
     bindEngineeringInputs($('properties'));
     const document = hooks.editor().document,
       documentSession = hooks.editor().documentSessionId,
@@ -583,7 +584,7 @@ export function createNetworkProperties(hooks: PropertyHooks) {
       hooks.editor().documentSessionId === documentSession &&
       hooks.editor().physicsRevision === physicsRevision;
     const apply = $('applyPipe') as HTMLButtonElement;
-    for (const input of $('properties').querySelectorAll<HTMLInputElement>('[data-pipe-param]'))
+    for (const input of $('properties').querySelectorAll<HTMLInputElement>('[data-pipe-param], #pipeOilStorage'))
       input.addEventListener('input', () => {
         preview = null;
         apply.disabled = true;
@@ -627,6 +628,7 @@ export function createNetworkProperties(hooks: PropertyHooks) {
         from: (edge ?? draft)!.from,
         to: (edge ?? draft)!.to,
         model: edge?.kind === 'pipe' ? edge.model : physicalPipeModel,
+        ...(($('pipeOilStorage') as HTMLInputElement).checked ? { oilStorage: 'geometry' as const } : {}),
         parameters,
       };
       const candidate = parseNetworkProject({
@@ -664,6 +666,7 @@ export function createNetworkProperties(hooks: PropertyHooks) {
               `${parameterDisplayName(spec.key)}：${engineeringValueText(original?.[spec.key], spec.unit, spec.key)} → ${engineeringValueText(parameters[spec.key], spec.unit, spec.key)}`,
           )
           .join('；') +
+        (replacement.oilStorage ? '；按实际内径与长度计入储油' : '；沿用原管阻模型') +
         (supported.ok
           ? '。参数检查通过。完整接线与 Re 由相应计算入口校核。尚未应用。'
           : '。可用于当前接法的管路稳态核算。该参数组合超出瞬态仿真管路域。尚未应用。');
@@ -680,6 +683,7 @@ export function createNetworkProperties(hooks: PropertyHooks) {
       if (
         edge?.kind === 'pipe' &&
         replacement?.kind === 'pipe' &&
+        edge.oilStorage === replacement.oilStorage &&
         JSON.stringify(edge.parameters) === JSON.stringify(replacement.parameters)
       ) {
         hooks.feedback.clear();
@@ -787,7 +791,7 @@ export function createNetworkProperties(hooks: PropertyHooks) {
           : upgradeFlowStorage
             ? enableCompensatedFlowStorage(v)
             : v;
-      const { externalMotorControl, ...base } = original;
+      const { externalMotorControl, ...base } = readPortOilFields(root, original);
       const curve = (root === $('properties') ? motorCurveDraft : undefined) ?? v.motorDisplacementCurve;
       const savedCurve = useExternal && curve ? { ...curve, enabled: false } : curve;
       return {

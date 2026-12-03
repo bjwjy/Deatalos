@@ -708,6 +708,7 @@ function accumulator(
     minimumFraction: parameter(c, 'gas', 'minimumGasFraction'),
     R: parameter(c, 'hydraulic', 'portResistancePaSPerM3'),
     initialOil: initial.oilVolumeM3,
+    ...(context.options.lowPressureModel ? { liquidFloor: 1 } : {}),
   });
   context.terminals.set(portKey(c.id, 'H'), { category: 'Q', ref: { component: id, port: 'H' }, pressurePa: null });
   return { ok: true, value: true };
@@ -738,6 +739,7 @@ function cylinder(c: NetworkComponent, initial: NetworkInitial | undefined, cont
     load = nativeId('l', c.id);
   const cavityA = context.movingChambers.has(portKey(c.id, 'A'));
   const cavityB = context.movingChambers.has(portKey(c.id, 'B'));
+  const initialVelocity = initial.velocityMPerS ?? 0;
   add(
     id,
     cavityA || cavityB ? 'HydraulicTeachingCavityCylinder' : 'HydraulicCylinderC',
@@ -751,27 +753,38 @@ function cylinder(c: NetworkComponent, initial: NetworkInitial | undefined, cont
       Beta_e: beta,
       c_leak: parameter(c, 'hydraulic', 'internalLeakageM3PerSPa'),
     },
-    cavityA || cavityB ? { cavityAEnabled: Number(cavityA), cavityBEnabled: Number(cavityB) } : {},
+    cavityA || cavityB
+      ? {
+          cavityAEnabled: Number(cavityA),
+          cavityBEnabled: Number(cavityB),
+          stopAtFloor: Number(!options.lowPressureModel),
+        }
+      : {},
     [
       ['P3', 'Position', -initial.positionM],
-      ['P3', 'Velocity', -(initial.velocityMPerS ?? 0)],
+      ['P3', 'Velocity', -initialVelocity],
       ['P1', 'Pressure', (initial.capPressurePa ?? options.initialPressurePa) + offset],
       ['P2', 'Pressure', (initial.rodPressurePa ?? options.initialPressurePa) + offset],
     ],
   );
-  add(
-    mass,
-    'MechanicTranslationalMass',
-    { B: parameter(c, 'mechanics', 'loadDampingNsPerM') },
-    { m: parameter(c, 'mechanics', 'massKg') },
-  );
+  const B = parameter(c, 'mechanics', 'loadDampingNsPerM');
+  const m = parameter(c, 'mechanics', 'massKg');
+  // Hopsan 2.24.4's standard mass initializes its position filter using a
+  // timestep that has not yet been assigned. The multiport mass integrates
+  // position from the specified velocity; each side has one connection here.
+  if (initialVelocity === 0) add(mass, 'MechanicTranslationalMass', { B }, { m });
+  else add(mass, 'MechanicMultiPortTranslationalMass', { B, m }, {});
   // A gauge-to-native offset on unequal piston areas must not create a
   // fictitious net force; compensate ambient force at the mechanical load.
   const ambientForce = offset * (parameter(c, 'geometry', 'capAreaM2') - parameter(c, 'geometry', 'rodSideAreaM2'));
-  add(load, 'MechanicTranslationalCSource', {
-    in_c: parameter(c, 'mechanics', 'externalForceN') + ambientForce,
-    in_z: 0,
-  });
+  // The mass reads oppositely oriented velocities from its two connected nodes.
+  add(
+    load,
+    'MechanicTranslationalCSource',
+    { in_c: parameter(c, 'mechanics', 'externalForceN') + ambientForce, in_z: 0 },
+    {},
+    [['P1', 'Velocity', initialVelocity]],
+  );
   connect({ component: id, port: 'P3' }, { component: mass, port: 'P2' });
   connect({ component: load, port: 'P1' }, { component: mass, port: 'P1' });
   terminals.set(portKey(c.id, 'A'), { category: 'C', ref: { component: id, port: 'P1' }, pressurePa: null });

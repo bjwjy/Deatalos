@@ -407,10 +407,10 @@ function definitionFor(typeId: string) {
   return eligible.find((d) => d.typeId === typeId && (typeId !== 'valve' || d.id === 'teaching:valve-o'));
 }
 
-function mutate(candidate: unknown, physical = true): boolean {
-  return commitEdit(() => editor.commit(candidate, editor.revision, physical ? 'physical' : 'layout'));
+function mutate(candidate: unknown, physical = true, beforeRender?: () => void): boolean {
+  return commitEdit(() => editor.commit(candidate, editor.revision, physical ? 'physical' : 'layout'), beforeRender);
 }
-function commitEdit(action: () => Result<true>): boolean {
+function commitEdit(action: () => Result<true>, beforeRender?: () => void): boolean {
   const before = editor.document,
     previousPhysics = editor.physicsRevision;
   const changed = action();
@@ -418,13 +418,20 @@ function commitEdit(action: () => Result<true>): boolean {
     feedback.show(changed.diagnostics);
     return false;
   }
-  if (editor.document === before) return true;
+  if (editor.document === before) {
+    if (beforeRender) {
+      beforeRender();
+      render();
+    }
+    return true;
+  }
   if (editor.physicsRevision !== previousPhysics) {
     feedback.clear();
     simulation.retirePhysics();
   } else if (controllerConfiguration(before) !== controllerConfiguration(editor.document))
     void simulation.controllerAction('sequence-stop');
   if (JSON.stringify(before.layout.viewport) !== JSON.stringify(editor.document.layout.viewport)) canvas.loadViewport();
+  beforeRender?.();
   render();
   return true;
 }

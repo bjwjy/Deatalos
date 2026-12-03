@@ -14,6 +14,7 @@ import {
   networkDrawingRoute,
   networkDrawingRoutes,
   networkDrawingJunctions,
+  networkArrangementLabelOffsets,
   type DrawingPoint,
   type NetworkConnectionAnchor,
   type NetworkRouteAnchor,
@@ -97,11 +98,15 @@ export function createCanvasRenderer() {
       : (frame(project).routes.get(id) ?? networkDrawingRoute(project, id));
   }
   const svgBuffer = globalThis.document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  const rendered: { markup: string; count: number }[] = [];
-  let titledEdges: NodeListOf<SVGTitleElement> | undefined;
+  type Section = { key: string; markup: string; liveTitle?: string | undefined };
+  const rendered = new Map<string, { markup: string; nodes: ChildNode[] }>();
+  let renderedBoard: SVGSVGElement | undefined;
   // One latest symbol per immutable component; old engineering objects remain
   // collectable. Position transforms and live connection presentation stay separate.
-  const symbols = new WeakMap<NetworkComponent, { key: string; value: string }>();
+  const symbols = new WeakMap<NetworkComponent, { key: string; value: string; placement?: string; markup?: string }>();
+  // Static hydraulic lines have no readings. Reuse their presentation only
+  // after checking the current visible track, endpoints, palette and selection.
+  let staticEdges = new Map<string, { key: string; markup: string }>();
   function syncNode(parent: Node, current: Node, next: Node): void {
     if (current.isEqualNode(next)) return;
     if (current.nodeName !== next.nodeName || current.nodeType !== next.nodeType) {
@@ -121,29 +126,53 @@ export function createCanvasRenderer() {
     }
     for (let i = 0; i < next.childNodes.length; i++) syncNode(current, current.childNodes[i]!, next.childNodes[i]!);
   }
-  // Each section keeps its existing direct SVG children. A moving piston can
-  // update its symbol without reparsing the routing, instruments or edit handles.
-  function updateSections(board: SVGSVGElement, markup: string[]) {
-    let offset = 0;
-    for (const [i, text] of markup.entries()) {
-      const previous = rendered[i];
-      if (previous?.markup === text) {
-        offset += previous.count;
-        continue;
-      }
-      svgBuffer.innerHTML = text;
-      const nodes = [...svgBuffer.childNodes];
-      const oldCount = previous?.count ?? 0;
-      const shared = Math.min(oldCount, nodes.length);
-      for (let j = 0; j < shared; j++) syncNode(board, board.childNodes[offset + j]!, nodes[j]!);
-      for (let j = shared; j < oldCount; j++) board.removeChild(board.childNodes[offset + shared]!);
-      const following = board.childNodes[offset + shared] ?? null;
-      for (let j = shared; j < nodes.length; j++) board.insertBefore(nodes[j]!, following);
-      rendered[i] = { markup: text, count: nodes.length };
-      offset += nodes.length;
+  // Keep the board's direct-child hit targets and paint order. Insert/remove by
+  // engineering ID so a deleted edge never borrows the next edge's SVG nodes.
+  function updateSections(board: SVGSVGElement, sections: Section[]) {
+    if (renderedBoard !== board) {
+      board.replaceChildren();
+      rendered.clear();
+      renderedBoard = board;
     }
-    rendered.length = markup.length;
-    while (board.childNodes.length > offset) board.lastChild?.remove();
+    const currentKeys = new Set(sections.map(({ key }) => key));
+    for (const [key, section] of rendered) {
+      if (currentKeys.has(key)) continue;
+      for (const node of section.nodes) node.remove();
+      rendered.delete(key);
+    }
+    let cursor = board.firstChild;
+    for (const { key, markup, liveTitle } of sections) {
+      let section = rendered.get(key);
+      if (!section) {
+        section = { markup: '', nodes: [] };
+        rendered.set(key, section);
+      }
+      if (section.markup !== markup) {
+        svgBuffer.innerHTML = markup;
+        const nodes = [...svgBuffer.childNodes];
+        for (let i = 0; i < nodes.length && i < section.nodes.length; i++) {
+          const old = section.nodes[i]!;
+          if (old.nodeName !== nodes[i]!.nodeName || old.nodeType !== nodes[i]!.nodeType) continue;
+          syncNode(board, old, nodes[i]!);
+          nodes[i] = old;
+        }
+        for (const old of section.nodes) {
+          if (nodes.includes(old)) continue;
+          if (old === cursor) cursor = old.nextSibling;
+          old.remove();
+        }
+        section.nodes = nodes;
+        section.markup = markup;
+      }
+      if (liveTitle !== undefined) {
+        const title = section.nodes[1]?.firstChild;
+        if (title && title.textContent !== liveTitle) title.textContent = liveTitle;
+      }
+      for (const node of section.nodes) {
+        if (node === cursor) cursor = node.nextSibling;
+        else board.insertBefore(node, cursor);
+      }
+    }
   }
   function pathHandles(view: CanvasRenderView): string {
     const { drawing, viewport, selected, firstEndpoint, connectArmed, pathPreview } = view;
@@ -219,54 +248,78 @@ export function createCanvasRenderer() {
       if (end.kind === 'node' && dotNodes.has(end.nodeId)) return '';
       return `<circle class="endpoint" style="--pressure-color:${color}" data-endpoint='${esc(JSON.stringify(end))}' cx="${p.x}" cy="${p.y}" r="9"/>`;
     };
-    const titles = new Map<string, string>();
-    const edges = document.design.connections
-      .map((e) => {
-        const a = endpoint(e.from),
-          b = endpoint(e.to);
-        if (!a || !b) return '';
-        const avoided = drawingRoute(drawing, e.id, pathPreview?.connectionId === e.id ? pathPreview : undefined);
-        if (!avoided.ok) blockedRoutes.push(e.id);
-        const route: readonly DrawingPoint[] = avoided.ok
-            ? avoided.value
-            : resolveRoute(
-                a,
-                b,
-                pathPreview?.connectionId === e.id
-                  ? pathPreview
-                  : drawing.layout.routes.find((r) => r.connectionId === e.id),
-              ),
-          visible = shared.pieces.get(e.id),
-          d = visible ? visibleTrackPath(visible) : routePath(route);
-        const active = networkEndpointActive(document, e.from) && networkEndpointActive(document, e.to);
-        if (e.kind === 'signal' || !active) {
-          const kind = e.kind === 'signal' ? 'signal' : 'hydraulic';
-          const signal = e.kind === 'signal' && active ? signalPresentation(componentsById, point, e) : null;
-          const color = !avoided.ok ? '#c76613' : (signal?.color ?? '#a3aab1');
-          const volts = signal?.voltage;
-          const label = active
-            ? 'OUT → U · ' + (volts == null ? '电压未知' : volts.toFixed(2) + ' V')
-            : '当前控制模式停用此连线';
-          titles.set(e.id, label);
-          return `<path class="edge-hit" data-connection-hit="${esc(e.id)}" d="${d}"/><path class="edge${isSelected('connection', e.id) ? ' selected' : ''}" style="--pressure-color:${color};stroke-dasharray:${e.kind === 'signal' ? signalDash : '3 5'};${e.kind === 'signal' ? 'stroke-width:1.5;' : ''}" data-route-status="${avoided.ok ? 'ready' : 'blocked'}" data-connection-kind="${kind}" data-connection-active="${active}" data-signal-mode="${signal?.mode ?? ''}" data-signal-voltage="${volts ?? ''}" data-connection="${esc(e.id)}" d="${d}"><title></title></path>`;
-        }
-        const value = connectionPresentation(document, point, e.id, bands)!;
-        titles.set(
-          e.id,
-          avoided.ok
-            ? value.summary
-            : '避障受阻，显示待修补路径：' + avoided.diagnostics.map((d) => d.message).join('；'),
-        );
-        return `<path class="edge-hit" data-connection-hit="${esc(e.id)}" d="${d}"/><path class="edge${isSelected('connection', e.id) ? ' selected' : ''}" style="--pressure-error:${pressurePalette(bands).error};--pressure-color:${avoided.ok ? value.color : '#c76613'};${avoided.ok ? '' : 'stroke-dasharray:8 5;'}" data-route-status="${avoided.ok ? 'ready' : 'blocked'}" data-pressure="${failed ? 'error' : value.uniform ? 'uniform' : 'endpoints-only'}" data-flow="${value.direction}" data-connection="${esc(e.id)}" d="${d}"><title></title></path><g data-flow-overlay="${esc(e.id)}" pointer-events="none">${flowArrow(visible ? longestTrack(visible) : route, value.direction, motionActive && avoided.ok ? 'animated' : 'static')}</g>${endpointMarker(e.from, a, value.fromColor)}${endpointMarker(e.to, b, value.toColor)}`;
-      })
-      .join('');
+
+    const liveTitles = new Map<string, string>();
+    const nextStaticEdges: typeof staticEdges = new Map();
+    const staticStyle = JSON.stringify([pressurePalette(bands), failed]);
+    const edges = document.design.connections.map((e) => {
+      const a = endpoint(e.from),
+        b = endpoint(e.to);
+      if (!a || !b) return '';
+      const avoided = drawingRoute(drawing, e.id, pathPreview?.connectionId === e.id ? pathPreview : undefined);
+      if (!avoided.ok) blockedRoutes.push(e.id);
+      const route: readonly DrawingPoint[] = avoided.ok
+          ? avoided.value
+          : resolveRoute(
+              a,
+              b,
+              pathPreview?.connectionId === e.id
+                ? pathPreview
+                : drawing.layout.routes.find((r) => r.connectionId === e.id),
+            ),
+        visible = shared.pieces.get(e.id),
+        d = visible ? visibleTrackPath(visible) : routePath(route);
+      const active = networkEndpointActive(document, e.from) && networkEndpointActive(document, e.to);
+      if (e.kind === 'signal' || !active) {
+        const kind = e.kind === 'signal' ? 'signal' : 'hydraulic';
+        const signal = e.kind === 'signal' && active ? signalPresentation(componentsById, point, e) : null;
+        const color = !avoided.ok ? '#c76613' : (signal?.color ?? '#a3aab1');
+        const volts = signal?.voltage;
+        const label = active
+          ? 'OUT → U · ' + (volts == null ? '电压未知' : volts.toFixed(2) + ' V')
+          : '当前控制模式停用此连线';
+
+        if (point) liveTitles.set(e.id, label);
+        return `<path class="edge-hit" data-connection-hit="${esc(e.id)}" d="${d}"/><path class="edge${isSelected('connection', e.id) ? ' selected' : ''}" style="--pressure-color:${color};stroke-dasharray:${e.kind === 'signal' ? signalDash : '3 5'};${e.kind === 'signal' ? 'stroke-width:1.5;' : ''}" data-route-status="${avoided.ok ? 'ready' : 'blocked'}" data-connection-kind="${kind}" data-connection-active="${active}" data-signal-mode="${signal?.mode ?? ''}" data-signal-voltage="${volts ?? ''}" data-connection="${esc(e.id)}" d="${d}"><title>${point ? '' : esc(label)}</title></path>`;
+      }
+      const key =
+        !point && avoided.ok
+          ? JSON.stringify([
+              d,
+              a.x,
+              a.y,
+              b.x,
+              b.y,
+              e.from,
+              e.to,
+              e.from.kind === 'node' && dotNodes.has(e.from.nodeId),
+              e.to.kind === 'node' && dotNodes.has(e.to.nodeId),
+              isSelected('connection', e.id),
+              staticStyle,
+            ])
+          : undefined;
+      const known = staticEdges.get(e.id);
+      if (known && known.key === key) {
+        nextStaticEdges.set(e.id, known);
+        return known.markup;
+      }
+      const value = connectionPresentation(document, point, e.id, bands)!;
+      const title = avoided.ok
+        ? value.summary
+        : '避障受阻，显示待修补路径：' + avoided.diagnostics.map((d) => d.message).join('；');
+      if (point) liveTitles.set(e.id, title);
+      const markup = `<path class="edge-hit" data-connection-hit="${esc(e.id)}" d="${d}"/><path class="edge${isSelected('connection', e.id) ? ' selected' : ''}" style="--pressure-error:${pressurePalette(bands).error};--pressure-color:${avoided.ok ? value.color : '#c76613'};${avoided.ok ? '' : 'stroke-dasharray:8 5;'}" data-route-status="${avoided.ok ? 'ready' : 'blocked'}" data-pressure="${failed ? 'error' : value.uniform ? 'uniform' : 'endpoints-only'}" data-flow="${value.direction}" data-connection="${esc(e.id)}" d="${d}"><title>${point ? '' : esc(title)}</title></path><g data-flow-overlay="${esc(e.id)}" pointer-events="none">${flowArrow(visible ? longestTrack(visible) : route, value.direction, motionActive && avoided.ok ? 'animated' : 'static')}</g>${endpointMarker(e.from, a, value.fromColor)}${endpointMarker(e.to, b, value.toColor)}`;
+      if (key !== undefined) nextStaticEdges.set(e.id, { key, markup });
+      return markup;
+    });
+    staticEdges = nextStaticEdges;
     const routingMessage = blockedRoutes.length
       ? `避障受阻：${blockedRoutes.length}条管线。请调整遮挡元件或拖动线段手动修补。`
       : '';
     if ($('routingStatus').textContent !== routingMessage) $('routingStatus').textContent = routingMessage;
     const routingTitle = blockedRoutes.join('、');
     if ($('routingStatus').title !== routingTitle) $('routingStatus').title = routingTitle;
-    let drawingJunctions = '';
+    let drawingJunctions: Section[] = [];
     if (!pathPreview) {
       let junctions = junctionCache.get(drawing);
       if (!junctions) {
@@ -280,25 +333,25 @@ export function createCanvasRenderer() {
         ];
         junctionCache.set(drawing, junctions);
       }
-      drawingJunctions = junctions
-        .map(({ point: p, connectionId }) => {
-          const value = connectionPresentation(document, point, connectionId, bands);
-          return value
+      drawingJunctions = junctions.map(({ point: p, connectionId }) => {
+        const value = connectionPresentation(document, point, connectionId, bands);
+        return {
+          key: `junction:${p.x},${p.y}`,
+          markup: value
             ? `<circle data-drawing-junction="" pointer-events="none" cx="${p.x}" cy="${p.y}" r="${4.5 / viewport.zoom}" fill="${value.color}"/>`
-            : '';
-        })
-        .join('');
+            : '',
+        };
+      });
     }
-    const nodes = document.design.nodes
-      .map((n) => {
-        const p = nodePositions.get(n.id);
-        const color =
-          pressurePalette(bands)[pressureBand(endpointPressure(point, { kind: 'node', nodeId: n.id }), bands)];
-        return p
-          ? `<g data-node="${esc(n.id)}"><circle class="node${isSelected('node', n.id) ? ' selected' : ''}" style="stroke:${color}${n.label ? '' : `;fill:${color};stroke-width:1.6;vector-effect:non-scaling-stroke`}" data-endpoint='${esc(JSON.stringify({ kind: 'node', nodeId: n.id }))}' cx="${p.x}" cy="${p.y}" r="${n.label ? 10 : 4.5 / viewport.zoom}"/>${n.label ? `<text x="${p.x + 13}" y="${p.y + 4}" fill="#087e8b">${esc(n.label)}</text>` : ''}</g>`
-          : '';
-      })
-      .join('');
+    const nodes = document.design.nodes.map((n) => {
+      const p = nodePositions.get(n.id);
+      const color =
+        pressurePalette(bands)[pressureBand(endpointPressure(point, { kind: 'node', nodeId: n.id }), bands)];
+      return p
+        ? `<g data-node="${esc(n.id)}"><circle class="node${isSelected('node', n.id) ? ' selected' : ''}" style="stroke:${color}${n.label ? '' : `;fill:${color};stroke-width:1.6;vector-effect:non-scaling-stroke`}" data-endpoint='${esc(JSON.stringify({ kind: 'node', nodeId: n.id }))}' cx="${p.x}" cy="${p.y}" r="${n.label ? 10 : 4.5 / viewport.zoom}"/>${n.label ? `<text x="${p.x + 13}" y="${p.y + 4}" fill="#087e8b">${esc(n.label)}</text>` : ''}</g>`
+        : '';
+    });
+    const nameOffsets = networkArrangementLabelOffsets(drawing);
     const components = document.design.components.map((c) => {
       const p = positions.get(c.id);
       if (!p) return '';
@@ -307,7 +360,9 @@ export function createCanvasRenderer() {
         labels =
           view.labels.components === 'always' ||
           (view.labels.components === 'selected' && isSelected('component', c.id));
+      const nameOffsetX = nameOffsets.get(c.id) ?? 0;
       const key = JSON.stringify([
+        nameOffsetX,
         point?.states.find((state) => state.componentId === c.id),
         controls.find((control) => control.componentId === c.id),
         color,
@@ -322,7 +377,7 @@ export function createCanvasRenderer() {
           color === undefined ? c : { ...c, controllerColor: color },
           point?.states ?? [],
           controls,
-          { labels, details: false },
+          { labels, details: false, nameOffsetX },
           p.rotation,
           scale,
           p.mirrored,
@@ -334,6 +389,9 @@ export function createCanvasRenderer() {
         cached = { key, value };
         symbols.set(c, cached);
       }
+      const placement = !point ? JSON.stringify([p.x, p.y, isSelected('component', c.id)]) : undefined;
+      if (placement !== undefined && cached.placement === placement && cached.markup !== undefined)
+        return cached.markup;
       const symbol = cached.value;
       const interactiveSymbol = symbol.replace(
         /<g data-position="(extend|neutral|retract)"/g,
@@ -343,7 +401,12 @@ export function createCanvasRenderer() {
       const frame = networkComponentPresentationBounds(c, { ...p, x: 0, y: 0 });
       if (!frame) throw new Error('注册元件缺少绘图包络');
       const meter = inlineInstrumentReading(c, point, inlineInstrumentY(c, frame, labels));
-      return `<g class="component${isSelected('component', c.id) ? ' selected' : ''}" data-component="${esc(c.id)}" aria-label="${esc(c.label)}" transform="translate(${p.x} ${p.y})">${interactiveSymbol}${meter}<rect class="selection-frame" x="${frame.left - 4}" y="${frame.top - 4}" width="${frame.right - frame.left + 8}" height="${frame.bottom - frame.top + 8}" fill="none" pointer-events="none"/></g>`;
+      const markup = `<g class="component${isSelected('component', c.id) ? ' selected' : ''}" data-component="${esc(c.id)}" aria-label="${esc(c.label)}" transform="translate(${p.x} ${p.y})">${interactiveSymbol}${meter}<rect class="selection-frame" x="${frame.left - 4}" y="${frame.top - 4}" width="${frame.right - frame.left + 8}" height="${frame.bottom - frame.top + 8}" fill="none" pointer-events="none"/></g>`;
+      if (placement !== undefined) {
+        cached.placement = placement;
+        cached.markup = markup;
+      }
+      return markup;
     });
     const box = svg.viewBox.baseVal;
     const draftStart = pendingPipe && endpoint(pendingPipe.from),
@@ -394,23 +457,26 @@ export function createCanvasRenderer() {
     function branchPointsAt(p: Point) {
       return view.branchPoints.some((a) => a.point.x === p.x && a.point.y === p.y);
     }
-    const edgesChanged = rendered[1]?.markup !== edges;
     updateSections(svg, [
-      `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" fill="transparent"/>`,
-      edges,
-      drawingJunctions,
-      draftLine,
-      nodes,
-      ...components,
-      overlay,
-      `<g data-edit-overlay>${pathHandles(view)}${branchHandles}${anchors}${marquee}${linking}${problemMarker}</g>`,
+      {
+        key: 'background',
+        markup: `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" fill="transparent"/>`,
+      },
+      ...edges.map((markup, i) => ({
+        key: 'edge:' + document.design.connections[i]!.id,
+        markup,
+        liveTitle: liveTitles.get(document.design.connections[i]!.id),
+      })),
+      ...drawingJunctions,
+      { key: 'draft', markup: draftLine },
+      ...nodes.map((markup, i) => ({ key: 'node:' + document.design.nodes[i]!.id, markup })),
+      ...components.map((markup, i) => ({ key: 'component:' + document.design.components[i]!.id, markup })),
+      { key: 'overlay', markup: overlay },
+      {
+        key: 'editing',
+        markup: `<g data-edit-overlay>${pathHandles(view)}${branchHandles}${anchors}${marquee}${linking}${problemMarker}</g>`,
+      },
     ]);
-    if (edgesChanged || !titledEdges)
-      titledEdges = svg.querySelectorAll<SVGTitleElement>(':scope > path[data-connection] > title');
-    for (const title of titledEdges) {
-      const text = titles.get(title.parentElement?.getAttribute('data-connection') ?? '');
-      if (text !== undefined && title.textContent !== text) title.textContent = text;
-    }
     setText($('selectionCount'), selections.length || selected ? `已选 ${selections.length || 1} 项` : '');
     for (const id of ['manualRoute', 'autoRoute', 'mergeRoute']) {
       const command = $(id);

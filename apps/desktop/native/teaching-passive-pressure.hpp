@@ -1,12 +1,14 @@
 #pragma once
 #include "ComponentEssentials.h"
+#include "teaching-implicit-node.hpp"
+#include "teaching-port-diagnostic.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 
 // Port order follows each model's design definition. Positive native flow
 // leaves the component. The local laws never use an undeclared supply.
-class HydraulicTeachingPassivePressure : public hopsan::ComponentQ {
+class HydraulicTeachingPassivePressure : public teaching_network::AlgebraicQ {
     enum class Kind { Flow, Shock, Intensifier };
     const Kind kind;
     std::array<hopsan::Port*,3> ports{};
@@ -33,19 +35,24 @@ class HydraulicTeachingPassivePressure : public hopsan::ComponentQ {
     }
     std::array<double,3> priorityFlows() const {
         const double meterArea=*rated/(*coefficient*std::sqrt(2* *compensation/ *rho));
-        const auto outlets=[&](double inlet) {
-            const double working=orifice(inlet-*wave[1],*impedance[1],meterArea);
-            const double drop=inlet-(*wave[1]+*impedance[1]*working);
+        // Use the metering head as the unknown. Subtracting two nearly
+        // equal absolute pressures erases the flow as the inlet check seats.
+        const double available=waveDifference(wave[0],wave[1]);
+        if (available<=0) return {{0,0,0}};
+        const double outletToTank=waveDifference(wave[1],wave[2]);
+        const auto outlets=[&](double head) {
+            const double working=orifice(head,*impedance[1],meterArea);
+            const double drop=head-*impedance[1]*working;
             const double fraction=std::max(0.0,std::min(1.0,(drop-*compensation)/ *band));
-            const double bypass=orifice(inlet-*wave[2],*impedance[2],*area*fraction);
+            const double bypass=orifice(outletToTank+head,*impedance[2],*area*fraction);
             return std::array<double,2>{{working,bypass}};
         };
-        const double supply=*wave[0], z=*impedance[0];
-        const double inlet=z==0 || supply<=0 ? supply : bisect(0,supply,[&](double p) {
-            const auto q=outlets(p);
-            return p+z*(q[0]+q[1])-supply;
+        const double z=*impedance[0];
+        const double head=z==0 ? available : bisect(0,available,[&](double trialHead) {
+            const auto q=outlets(trialHead);
+            return (trialHead-available)+z*(q[0]+q[1]);
         });
-        const auto q=outlets(inlet);
+        const auto q=outlets(head);
         return {{-q[0]-q[1],q[0],q[1]}};
     }
     std::array<double,3> shockFlows() const {
@@ -80,6 +87,7 @@ class HydraulicTeachingPassivePressure : public hopsan::ComponentQ {
         return {{-r*boost-bypass,boost+bypass,returned*boost}};
     }
 public:
+    bool differentialLaw() const override { return kind==Kind::Flow; }
     explicit HydraulicTeachingPassivePressure(Kind model) : kind(model) {}
     static hopsan::Component *PriorityFlow() { return new HydraulicTeachingPassivePressure(Kind::Flow); }
     static hopsan::Component *ShockMakeup() { return new HydraulicTeachingPassivePressure(Kind::Shock); }
@@ -131,7 +139,7 @@ public:
         }
         simulateOneTimestep();
     }
-    void simulateOneTimestep() {
+    void calculate() override {
         for (size_t i=0; i<ports.size(); ++i) {
             if (!std::isfinite(*wave[i]) || !std::isfinite(*impedance[i]) || *impedance[i]<0) {
                 stopSimulation("Invalid passive pressure component boundary");
@@ -140,13 +148,12 @@ public:
         }
         const auto flows=kind==Kind::Flow ? priorityFlows() : kind==Kind::Shock ? shockFlows() : intensifiedFlows();
         std::array<double,3> p{};
+        HydraulicPortFault fault;
         for (size_t i=0; i<ports.size(); ++i) {
             p[i]=*wave[i]+*impedance[i]*flows[i];
-            if (!std::isfinite(p[i]) || !std::isfinite(flows[i]) || p[i]<-1e-5 || p[i]-*reference>70e6+1e-5) {
-                stopSimulation("Passive pressure component outside supported pressure domain");
-                return;
-            }
+            fault.observe(ports[i]->getName().c_str(), p[i], flows[i], p[i]-*reference);
         }
+        if (fault.stop(*this, isTrial())) return;
         for (size_t i=0; i<ports.size(); ++i) {
             *pressure[i]=p[i];
             *flow[i]=flows[i];

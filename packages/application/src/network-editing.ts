@@ -3,6 +3,7 @@ import {
   ContractReader,
   diagnostic,
   immutable,
+  limits,
   parseNetworkProject,
   type NetworkEndpoint,
   type NetworkProject,
@@ -13,7 +14,16 @@ import {
   networkControllerSlot,
   networkProbeName,
 } from '@hyd/domain';
-import { followManualRouteEndpoints, networkEndpointPosition } from './network-routing.js';
+import {
+  drawingNodeObstacle,
+  followManualRouteEndpoints,
+  networkDrawingRoutes,
+  networkEndpointPosition,
+  networkTreeGeometry,
+  type DrawingPoint,
+} from './network-routing.js';
+import { utf8Bytes } from './export-artifact.js';
+import { saveTreeRoutes, validTreePath } from './network-routing-cache.js';
 import { planNetworkProbe } from './network-probes.js';
 
 export type NetworkSelection = {
@@ -237,7 +247,12 @@ export function parseNetworkClipboard(input: unknown): Result<NetworkClipboard> 
     raw = r.object(input, '/clipboard', ['format', 'version', 'document', 'omittedConnections']);
   r.constant(raw.format, 'HydraulicWorkbenchSelection', '/clipboard/format');
   r.constant(raw.version, 1, '/clipboard/version');
-  const omittedConnections = r.number(raw.omittedConnections, '/clipboard/omittedConnections', 0, 60);
+  const omittedConnections = r.number(
+    raw.omittedConnections,
+    '/clipboard/omittedConnections',
+    0,
+    Number.MAX_SAFE_INTEGER,
+  );
   if (!Number.isInteger(omittedConnections))
     r.fail('CLIPBOARD_INVALID', '/clipboard/omittedConnections', '连接数量必须是整数。');
   if (r.diagnostics.length) return { ok: false, diagnostics: r.diagnostics };
@@ -355,12 +370,48 @@ export function captureNetworkSelection(
     },
   });
 }
+// Paste only appends objects. Keep valid automatic paths at their original coordinates.
+function preservePasteRoutes(
+  target: NetworkProject,
+  pasted: NetworkProject,
+  ids: NetworkPasteIds,
+  drawingRoute?: (project: NetworkProject, id: string) => Result<readonly DrawingPoint[]>,
+): NetworkProject {
+  if (!ids.components.length && !ids.nodes.length) return pasted;
+  const automatic = new Set(target.layout.routes.filter((r) => r.mode === 'avoid').map((r) => r.connectionId));
+  if (!automatic.size) return pasted;
+  const previous = drawingRoute ? undefined : networkDrawingRoutes(target);
+  const boxes = networkTreeGeometry.obstacles(pasted);
+  const addedNodes = pasted.layout.nodes.slice(target.layout.nodes.length).map(drawingNodeObstacle);
+  const retained = new Map<string, readonly DrawingPoint[]>();
+  for (const edge of target.design.connections) {
+    if (!automatic.has(edge.id)) continue;
+    const path = drawingRoute ? drawingRoute(target, edge.id) : previous?.get(edge.id);
+    if (!path?.ok || path.value.length < 2 || path.value.length > 4096) continue;
+    if (!validTreePath(pasted, networkTreeGeometry, boxes, edge, path.value)) continue;
+    if (
+      addedNodes.length &&
+      path.value.some((p, i) => i > 0 && !networkTreeGeometry.clear(path.value[i - 1]!, p, addedNodes))
+    )
+      continue;
+    retained.set(edge.id, path.value);
+  }
+  if (!retained.size) return pasted;
+  // Optional drawing metadata may exceed the file budget near the project limit.
+  const cached = parseNetworkProject(saveTreeRoutes(pasted, retained, 'paste'));
+  if (!cached.ok) return pasted;
+  const json = JSON.stringify(cached.value, null, 2);
+  // UTF-8 uses at most three bytes per UTF-16 code unit. Only measure bytes near the limit.
+  if ((json.length + 1) * 3 > limits.bytes && utf8Bytes(json) + 1 > limits.bytes) return pasted;
+  return cached.value;
+}
 /** Fresh identities are supplied by the outer adapter. No clipboard/runtime/global state lives here. */
 export function planNetworkPaste(
   target: NetworkProject,
   clipboard: NetworkClipboard,
   point: { readonly x: number; readonly y: number },
   ids: NetworkPasteIds,
+  drawingRoute?: (project: NetworkProject, id: string) => Result<readonly DrawingPoint[]>,
 ): Result<{ readonly document: NetworkProject; readonly selection: readonly NetworkSelection[] }> {
   const source = clipboard.document;
   if (
@@ -542,7 +593,7 @@ export function planNetworkPaste(
     ...ids.components.map((id) => ({ kind: 'component' as const, id })),
     ...ids.nodes.map((id) => ({ kind: 'node' as const, id })),
   ];
-  return { ok: true, value: { document: parsed.value, selection } };
+  return { ok: true, value: { document: preservePasteRoutes(target, parsed.value, ids, drawingRoute), selection } };
 }
 
 export type NetworkClipboardRequest =

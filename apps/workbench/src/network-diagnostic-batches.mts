@@ -125,7 +125,9 @@ export function createDiagnosticBatches(
       if (runtime?.status === 'ready') checked = true;
       const items =
         runtime?.diagnostics.filter(
-          (item) => item.severity !== 'info' && (!runtime.running || item.severity === 'error'),
+          (item) =>
+            item.severity !== 'info' &&
+            (!runtime.running || item.severity === 'error' || item.code === 'OVERPRESSURE_WARNING'),
         ) ?? [];
       if (!runtime || !items.length) {
         live = undefined;
@@ -135,6 +137,22 @@ export function createDiagnosticBatches(
       const run = runtime.identity?.simulationSessionId ?? null;
       const tick = runtime.identity?.tick ?? null;
       // A failed or paused state can be read repeatedly. Keep one batch until it recovers or another event arrives.
+      const pressureWarning =
+        items.some((item) => item.code === 'OVERPRESSURE_WARNING') && !items.some((item) => item.severity === 'error');
+      if (pressureWarning) {
+        const continuing = live?.run === run && live.source === '超压提示';
+        live = {
+          id: continuing && live ? live.id : ++serial,
+          source: '超压提示',
+          project: runtime.document.title,
+          revision,
+          run,
+          tick,
+          rows: rows(items, runtime.document),
+        };
+        save(live);
+        return;
+      }
       const current = live?.run === run && live.tick === tick ? live : undefined;
       const previous = current?.rows.map((row) => row.diagnostic) ?? [];
       const priorKeys = new Set(previous.map(diagnosticKey));

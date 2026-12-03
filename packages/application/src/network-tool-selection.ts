@@ -117,7 +117,7 @@ const notes: Readonly<Record<string, SelectionNote>> = {
   'pressure-compensated-flow': {
     role: '二通限制式调速；P到A正向补偿，A到P反向经同一节流口非补偿',
     inputs: '节流口面积、补偿压差、流量系数、密度、供压/负载余量及显式油液储存',
-    limitations: '压差不足时降流，面积0双向关闭；不支持纯Q-Q零容积理想支路，须真实C类储油、执行器或物理管；不是恒流源',
+    limitations: '正向压差充足时补偿限流，反向经节流口通流，面积为零时双向关闭。可与具备流量方程的支路直接串并联。',
   },
   cylinder: {
     role: '直线往复执行元件；经机构也可驱动摆动',

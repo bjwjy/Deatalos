@@ -1,5 +1,6 @@
 #pragma once
 #include "ComponentEssentials.h"
+#include "teaching-port-diagnostic.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -9,12 +10,17 @@
 class HydraulicTeachingDifferentialGauge : public hopsan::ComponentQ {
     std::array<hopsan::Port*, 2> ports{};
     std::array<double*, 2> pressure{}, flow{}, wave{};
+    std::array<hopsan::Port*,2> sense{};
+    std::array<double*,2> measured{}, pressureSignal{};
     double *difference;
 public:
     static hopsan::Component *Creator() { return new HydraulicTeachingDifferentialGauge(); }
     void configure() {
-        ports[0]=addPowerPort("A","NodeHydraulic");
-        ports[1]=addPowerPort("B","NodeHydraulic");
+        for(size_t i=0;i<2;i++){
+            ports[i]=addPowerPort(i?"B":"A","NodeHydraulic","",hopsan::Port::NotRequired);
+            sense[i]=addReadPort(i?"SenseB":"SenseA","NodeHydraulic","Pressure at the flowing terminal",hopsan::Port::NotRequired);
+            addInputVariable(i?"pressureSignalB":"pressureSignalA","Pressure from a condensed hydraulic face","Pa",1e5,&pressureSignal[i]);
+        }
         addOutputVariable("dp","Signed A minus B pressure","Pa",0,&difference);
     }
     void initialize() {
@@ -22,13 +28,15 @@ public:
             pressure[i]=getSafeNodeDataPtr(ports[i],hopsan::NodeHydraulic::Pressure);
             flow[i]=getSafeNodeDataPtr(ports[i],hopsan::NodeHydraulic::Flow);
             wave[i]=getSafeNodeDataPtr(ports[i],hopsan::NodeHydraulic::WaveVariable);
+            if(getPort(i?"pressureSignalB":"pressureSignalA")->isConnected()) measured[i]=pressureSignal[i];
+            else if(sense[i]->isConnected()) measured[i]=getSafeNodeDataPtr(sense[i],hopsan::NodeHydraulic::Pressure);
         }
         simulateOneTimestep();
     }
     void simulateOneTimestep() {
         // Independent dead-end measurement connections. No A-to-B path.
         for (size_t i=0; i<ports.size(); ++i) {
-            *pressure[i]=*wave[i];
+            *pressure[i]=measured[i] ? *measured[i] : *wave[i];
             *flow[i]=0;
         }
         *difference=*pressure[0]-*pressure[1];
@@ -109,17 +117,12 @@ public:
                 flows[0]-=trim;
             }
         }
+        HydraulicPortFault fault;
         for (size_t i=0; i<ports.size(); ++i) {
             const double p=*wave[i]+*impedance[i]*flows[i];
-            if (!std::isfinite(p) || !std::isfinite(flows[i]) || p < -1e-5) {
-                const char *cause=std::isfinite(p) && std::isfinite(flows[i]) ? "below_floor" : "nonfinite";
-                const char *portNames[] = {"P","A","B"};
-                std::ostringstream detail;
-                detail << "HYD_PRESSURE " << portNames[i] << ' ' << cause << ' ' << std::setprecision(17) << p;
-                stopSimulation(detail.str().c_str());
-                return;
-            }
+            fault.observe(ports[i]->getName().c_str(), p, flows[i]);
         }
+        if (fault.stop(*this)) return;
         for (size_t i=0; i<ports.size(); ++i) {
             *pressure[i]=*wave[i]+*impedance[i]*flows[i];
             *flow[i]=flows[i];

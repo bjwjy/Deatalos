@@ -88,12 +88,12 @@ export class ContractReader {
       }
     return object;
   }
-  array(value: unknown, field: string, maximum: number): readonly unknown[] {
+  array(value: unknown, field: string, maximum?: number): readonly unknown[] {
     if (!Array.isArray(value)) {
       this.fail('FILE_INVALID', field, '此字段必须是数组。');
       return [];
     }
-    if (value.length > maximum) {
+    if (maximum !== undefined && value.length > maximum) {
       this.fail('RESOURCE_LIMIT', field, `数组最多允许 ${maximum} 项。`);
       return [];
     }

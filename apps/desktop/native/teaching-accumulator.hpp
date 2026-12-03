@@ -1,6 +1,7 @@
 // Single-port ideal polytropic gas accumulator. SI and absolute gas pressures.
 // Hopsan owns time/network coupling; this component owns its liquid inventory.
 #include "ComponentEssentials.h"
+#include "teaching-port-diagnostic.hpp"
 #include <cmath>
 using namespace hopsan;
 
@@ -8,7 +9,7 @@ class HydraulicTeachingAccumulator : public ComponentQ {
     Port *port;
     double *p, *q, *c, *z;
     double *total, *precharge, *exponent, *minimumFraction, *resistance, *initialOil;
-    double *oil, *gas, *gasPressure, *energy;
+    double *oil, *gas, *gasPressure, *energy, *liquidFloor;
     double inventory=0;
 
     double pressureAt(double volume) const {
@@ -16,11 +17,12 @@ class HydraulicTeachingAccumulator : public ComponentQ {
     }
     bool publish(double inflow) {
         const double terminal=*c-*z*inflow;
-        if(!std::isfinite(terminal)||!std::isfinite(inflow)||terminal<=0) {
-            stopSimulation("Accumulator outside positive absolute pressure domain"); return false;
-        }
+        HydraulicPortFault fault;
+        fault.observe("H", terminal, inflow, 0, *liquidFloor==0);
+        if (fault.stop(*this)) return false;
+        if (terminal<0) { stopSimulation("Accumulator H requires strictly positive absolute pressure"); return false; }
         *p=terminal; *q=-inflow;
-        *oil=inventory; *gas=*total-inventory; *gasPressure=pressureAt(inventory);
+        *oil=inventory; *gas=std::max(*total * *minimumFraction, *total-inventory); *gasPressure=pressureAt(inventory);
         if(!std::isfinite(*gasPressure)||*gasPressure>20e6) {
             stopSimulation("Accumulator ideal gas pressure exceeds 20 MPa absolute teaching domain"); return false;
         }
@@ -33,6 +35,7 @@ public:
     static Component *Creator() { return new HydraulicTeachingAccumulator(); }
     void configure() {
         port=addPowerPort("H","NodeHydraulic");
+        addInputVariable("liquidFloor","Allow the liquid terminal to reach the cavity boundary","",0,&liquidFloor);
         addInputVariable("V0","Total gas volume when empty","m^3",.001,&total);
         addInputVariable("p0","Absolute nitrogen precharge","Pa",1.1e6,&precharge);
         addInputVariable("n","Fixed polytropic exponent","",1.4,&exponent);
@@ -59,6 +62,7 @@ public:
         if(!std::isfinite(*c)||!std::isfinite(*z)||*z<0) { stopSimulation("Invalid accumulator boundary"); return; }
         double inflow=(*c-pressureAt(inventory))/(*resistance+*z);
         if(inventory==0 && inflow<0) inflow=0; // Empty bladder closes the liquid outlet.
+        if(inventory==*total*(1-*minimumFraction) && inflow>0) inflow=0;
         publish(inflow); // Initialization never integrates a hidden first timestep.
     }
     void simulateOneTimestep() {
@@ -69,10 +73,10 @@ public:
         const auto residual=[&](double volume) {
             return (*resistance+*z)*(volume-previous)/mTimestep+pressureAt(volume)-*c;
         };
-        if(residual(maximum)<0) {
-            stopSimulation("Accumulator minimum gas volume exceeded; unsupported compression"); return;
-        }
-        if(residual(0)>=0) inventory=0; // Unilateral empty-bladder contact; no gas injection.
+        // At the full stop the separator carries the excess pressure. Crossing
+        // the stop accepts only the oil that fits during this very substep.
+        if(residual(maximum)<=0) inventory=maximum;
+        else if(residual(0)>=0) inventory=0; // Unilateral empty-bladder contact; no gas injection.
         else {
             double low=0, high=maximum;
             for(int i=0;i<80;i++) {

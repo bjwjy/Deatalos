@@ -13,6 +13,7 @@ import {
   type NativeLaunch,
 } from './native-channel.cjs';
 import { SessionFault, reserveKernelSession, writeKernelRelease } from './kernel-session-store.cjs';
+import { nativeReasonText } from './kernel-diagnostic-text.cjs';
 import { codeOf } from './atomic-file.cjs';
 
 export interface BackendResources {
@@ -59,16 +60,17 @@ function nativeRejection(
   const clock =
     `请求${operation}至 ${request.identity.timeS.toFixed(6)} s，` +
     (lastTimeS === undefined ? '' : `上次有效时刻 ${lastTimeS.toFixed(6)} s，`) +
-    `原生子步 ${plan.options.nativeStepS * 1e6} μs`;
+    `原生子步 ${plan.options.nativeStepS * 1e6} μs` +
+    (cause.details.length === 8 ? '。每批最多显示八条内核故障，完整明细见本次运行日志' : '');
   if (!cause.details.length) {
     return failure(cause.code, `${cause.message}（${clock}）。内核未返回具体故障位置。`);
   }
   const lowPressureOnly = cause.details.every((detail) => {
     const match =
-      /^(?:Info: )?In \S+;\s+Simulation was stopped at t=[\d.eE+-]+\s*:\s*HYD_PRESSURE [A-Z]+ below_floor (\S+)(?: \S+)?$/.exec(
+      /^(?:Info: )?In \S+;\s+Simulation was stopped at t=[\d.eE+-]+\s*:\s*HYD_PRESSURE [A-Za-z][A-Za-z0-9]* below_floor (\S+)(?: \S+)?$/.exec(
         detail,
       );
-    return match && Number.isFinite(Number(match[1])) && Number(match[1]) < 0;
+    return match && Number.isFinite(Number(match[1])) && Number(match[1]) <= 0;
   });
   return {
     ok: false,
@@ -82,6 +84,34 @@ function nativeRejection(
       const nativeObject = componentIndex < 0 && stopped ? `内核对象 ${stopped[1]}，` : '';
       const timeS = stopped ? Number(stopped[2]) : NaN;
       const when = Number.isFinite(timeS) ? `停机时刻 ${timeS.toFixed(9)} s，${clock}。` : `${clock}。`;
+      const inventory = /^HYD_INVENTORY (A|B|H) exhausted (\S+) (\S+)$/.exec(stopped?.[3] ?? '');
+      if (inventory && stopped) {
+        const deficit = Number(inventory[2]),
+          capacity = Number(inventory[3]);
+        const chamberPort = inventory[1] === 'H' ? 'cavity' : 'cavity' + inventory[1];
+        const bindings = plan.ports.filter(
+          (p) => p.ownsCavity && p.cavity?.component === stopped[1] && p.cavity?.port === chamberPort,
+        );
+        const terminals = plan.graph.nets.flatMap((n) => n.terminals);
+        const owners = bindings.flatMap((p) => {
+          const t = terminals.find((t) => t.key === p.key);
+          if (!t) return [];
+          const field =
+            t.kind === 'pipe'
+              ? '/design/connections/' + t.ownerId
+              : '/design/components/' + project.design.components.findIndex((c) => c.id === t.ownerId);
+          return [{ field: field + '/' + t.portId, port: t.portId, share: p.cavityShare ?? 1 }];
+        });
+        if (!owners.length) owners.push({ field, port: inventory[1] ?? 'H', share: 1 });
+        return owners.flatMap(
+          ({ field, port, share }) =>
+            failure(
+              'MODEL_DOMAIN_EXCEEDED',
+              `${port} 口油腔缺油量 ${(deficit * share * 1e6).toPrecision(6)} mL，已达到可用容积 ${(capacity * share * 1e6).toPrecision(6)} mL。${when}`,
+              { field, suggestion: '核对负载带动方向、实际补油路径与可用油量。' },
+            ).diagnostics,
+        );
+      }
       if (
         stopped &&
         [
@@ -104,35 +134,67 @@ function nativeRejection(
             ).diagnostics;
           });
       }
-      const pressure = /^HYD_PRESSURE ([A-Z]+) (below_floor|above_limit|nonfinite) (\S+)(?: (\S+))?$/.exec(
-        stopped?.[3] ?? '',
-      );
+      const pressure =
+        /^HYD_PRESSURE ([A-Za-z][A-Za-z0-9]*) (below_floor|above_limit|nonfinite) (\S+)(?: (\S+))?$/.exec(
+          stopped?.[3] ?? '',
+        );
       if (!pressure) {
         const intensifier =
           componentIndex >= 0 && project.design.components[componentIndex]?.typeId === 'pressure-intensifier';
-        return failure('NATIVE_SIMULATION_STOPPED', `${nativeObject}${when} 内核原因：${stopped?.[3] ?? detail}`, {
-          field,
-          suggestion: intensifier
-            ? '检查增压器 IN/H/R 压力与回油。若 H 口接封闭中位换向阀，核对 H 侧限压回油路径，并按实际供油段建模油液容积。'
-            : '根据内核原因核对所指元件或参数，再重新初始化。',
-        }).diagnostics;
+        return failure(
+          'NATIVE_SIMULATION_STOPPED',
+          `${nativeObject}${when} 内核原因：${nativeReasonText(stopped?.[3] ?? detail)}`,
+          {
+            field,
+            suggestion: intensifier
+              ? '检查增压器 IN/H/R 压力与回油。若 H 口接封闭中位换向阀，核对 H 侧限压回油路径，并按实际供油段建模油液容积。'
+              : '根据内核原因核对所指元件或参数，再重新初始化。',
+          },
+        ).diagnostics;
       }
-      const [, port, reason, rawPressure, rawDifferential] = pressure;
+      const [, nativePort, reason, rawPressure, rawDifferential] = pressure;
+      const keys = new Set(
+        plan.ports
+          .filter((binding) =>
+            binding.diagnosticSources.some((ref) => ref.component === stopped?.[1] && ref.port === nativePort),
+          )
+          .map((binding) => binding.key),
+      );
+      const terminals = plan.graph.nets.flatMap((net) => net.terminals.filter((terminal) => keys.has(terminal.key)));
+      const terminal =
+        terminals.find((item) => item.ownerId === project.design.components[componentIndex]?.id) ?? terminals[0];
+      const ownerIndex =
+        terminal?.kind === 'component'
+          ? project.design.components.findIndex((component) => component.id === terminal.ownerId)
+          : componentIndex;
+      const port = terminal?.portId ?? nativePort;
+      const location = terminal?.kind === 'pipe' ? `/design/connections/${terminal.ownerId}/${port}`
+        : ownerIndex >= 0 ? `/design/components/${ownerIndex}/${port}` : `${field}/${port}`;
+      const owner = terminal?.kind === 'pipe' ? `物理管路 ${terminal.ownerId} 的 `
+        : stopped?.[1]?.startsWith('workProtection_')
+        ? '内置冲击溢流补油阀 '
+        : ownerIndex >= 0
+          ? ''
+          : nativeObject;
       const value = Number(reason === 'above_limit' ? rawDifferential : rawPressure);
       const knownPressure = Number.isFinite(value);
       const causeText =
         reason === 'below_floor' && knownPressure
-          ? `计算压力 ${value.toPrecision(7)} Pa，低于模型压力下限 0 Pa`
+          ? value === 0
+            ? '计算压力达到模型压力下限 0 Pa'
+            : `计算压力 ${value.toPrecision(7)} Pa，低于模型压力下限 0 Pa`
           : reason === 'above_limit' && knownPressure
             ? `工作压差 ${(value / 1e6).toPrecision(7)} MPa，超出模型上限 70 MPa`
             : '计算得到非有限的压力或流量';
-      return failure('NATIVE_PORT_PRESSURE_REJECTED', `${nativeObject}${port} 口${causeText}。${when}`, {
-        field: `${field}/${port}`,
+      return failure('NATIVE_PORT_PRESSURE_REJECTED', `${owner}${port} 口${causeText}。${when}`, {
+        field: location,
         suggestion:
           reason === 'below_floor'
             ? '检查该油口所在支路的供油、回油和补油路径，尤其是换向或负载带动执行器时。'
             : reason === 'above_limit'
-              ? '检查该支路的增压比、限压设置和回油背压。'
+              ? project.design.components[ownerIndex]?.typeId === 'pressure-intensifier'
+                ? '检查增压器 H 侧限压回油路径、增压比和回油背压。'
+                : '检查该油口两侧压差、限压设置和回油背压。'
               : '检查该油口两侧的压力初值、连接和相关元件参数。',
       }).diagnostics;
     }),
@@ -438,7 +500,13 @@ export class HopsanBackend implements KernelPort {
     const add = (ref: NativePort, variable: string) =>
       reads.set(`${ref.component}/${ref.port}/${variable}`, { ref, variable });
     for (const port of this.plan.ports) {
+      if (port.zeroFlowReference) {
+        add(port.zeroFlowReference, 'Pressure');
+        add(port.zeroFlowReference, 'Flow');
+      }
+      if (port.pipeAccumulation) add(port.pipeAccumulation.ref, 'Value');
       if (port.cavity) add(port.cavity, 'Value');
+      if (port.chamberPressure) add(port.chamberPressure, 'Value');
       for (const ref of port.pressure) {
         add(ref, 'Pressure');
         add(ref, 'Flow');
@@ -473,6 +541,7 @@ export class HopsanBackend implements KernelPort {
     for (const c of this.plan.components)
       if (c.type === 'HydraulicTeachingAccumulator')
         for (const port of ['Vo', 'Vg', 'pg', 'E']) add({ component: c.id, port }, 'Value');
+      else if (c.type === 'HydraulicTeachingSuctionPump') add({ component: c.id, port: 'limited' }, 'Value');
       else if (c.type === 'HydraulicTeachingShockMakeup')
         for (const port of ['reliefAFlow', 'reliefBFlow', 'makeupAFlow', 'makeupBFlow'])
           add({ component: c.id, port }, 'Value');
@@ -520,6 +589,28 @@ export class HopsanBackend implements KernelPort {
         if (typeof value !== 'number' || !Number.isFinite(value))
           throw new NativeFault('BACKEND_NONFINITE', '原生量缺失或非有限：' + key);
         values[key] = value;
+      }
+      if (frame.pressurePeaks !== undefined) {
+        if (!Array.isArray(frame.pressurePeaks) || frame.pressurePeaks.length > keys.length)
+          throw new NativeFault('BACKEND_FRAME_INVALID', '原生子步压力峰值记录无效。');
+        for (const peak of frame.pressurePeaks) {
+          if (!Array.isArray(peak) || peak.length !== 3)
+            throw new NativeFault('BACKEND_FRAME_INVALID', '原生子步压力峰值条目无效。');
+          const [index, pressure, when] = peak;
+          const key = Number.isInteger(index) ? keys[index] : undefined;
+          if (
+            !key ||
+            typeof pressure !== 'number' ||
+            !Number.isFinite(pressure) ||
+            typeof when !== 'number' ||
+            !Number.isFinite(when) ||
+            when < 0 ||
+            when > time + 1e-8
+          )
+            throw new NativeFault('BACKEND_FRAME_INVALID', '原生子步压力峰值或时刻无效。');
+          values[key + '/peak'] = pressure;
+          values[key + '/peakTime'] = when;
+        }
       }
     }
     if (advance === undefined && time !== (await this.transport.command('time')).time)

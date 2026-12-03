@@ -173,6 +173,13 @@ export function configureDirectionalValve(
     ? { ...component, label }
     : {
         ...component,
+        ...(component.portOilVolumesM3
+          ? {
+              portOilVolumesM3: Object.fromEntries(
+                Object.entries(component.portOilVolumesM3).filter(([port]) => spec.ports.includes(port)),
+              ),
+            }
+          : {}),
         label,
         definition: { id: definition.id, version: definition.version },
         model: { id: definition.model.id, version: definition.model.version },

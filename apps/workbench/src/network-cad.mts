@@ -7,7 +7,13 @@ import {
   type NetworkProject,
   type NetworkRoute,
 } from '@hyd/domain';
-import { networkEndpointPosition, networkDrawingObstacles, type NetworkSelection } from '@hyd/application';
+import {
+  networkArrangementLabelOffsets,
+  networkComponentNameBox,
+  networkEndpointPosition,
+  networkDrawingObstacles,
+  type NetworkSelection,
+} from '@hyd/application';
 export { networkDeleteSelection as deleteSelection } from '@hyd/application';
 export { networkMoveSelection as moveSelection } from '@hyd/application';
 import { connectionRoute } from './network-presentation.mjs';
@@ -175,6 +181,17 @@ export function projectBounds(project: NetworkProject): { left: number; right: n
     { x: p.x - 225, y: p.y - 80 },
     { x: p.x + 225, y: p.y + 100 },
   ]);
+  const offsets = networkArrangementLabelOffsets(project);
+  if (offsets.size) {
+    const components = new Map(project.design.components.map((c) => [c.id, c]));
+    for (const p of project.layout.components) {
+      const dx = offsets.get(p.componentId),
+        c = components.get(p.componentId);
+      if (dx === undefined || !c) continue;
+      const name = networkComponentNameBox(c, p, dx);
+      points.push({ x: name.left, y: name.top }, { x: name.right, y: name.bottom });
+    }
+  }
   points.push(...probePoints);
   for (const text of project.layout.texts ?? [])
     points.push({ x: text.x, y: text.y }, { x: text.x + text.width, y: text.y + networkTextLayout(text).height });

@@ -483,7 +483,7 @@ export function networkResultView(
 /** Shared formatting for panel/curve/formula/export clients; SI value remains intact. */
 export function displayNetworkQuantity(q: ResultQuantity) {
   const choice =
-    q.unit === 'm³' && q.field.endsWith('.cavity-volume')
+    q.unit === 'm³' && q.field.endsWith('cavity-volume')
       ? { label: 'mL', scale: 1e-6 }
       : engineeringUnitChoices(q.unit, q.field)[0];
   if (!choice) throw new Error('Missing result display unit');

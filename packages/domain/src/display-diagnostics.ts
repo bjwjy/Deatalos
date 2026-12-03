@@ -247,6 +247,9 @@ const problems: Readonly<Record<string, readonly [string, string, string]>> = Ob
     '当前元件或连接超出此计算模型的支持范围。',
     '检查当前模型的支持说明，不用绘图数量推断可计算能力。',
   ],
+  OVERPRESSURE_RECORDED: ['最近超压记录', '本次仿真曾超过 70 MPa。', '查看压力曲线。'],
+  OVERPRESSURE_WARNING: ['超压提示', '计算压力超过 70 MPa，仿真继续。', '查看压力曲线和泄压通路。'],
+  LIMITED_RELIEF_CAPACITY: ['关阀后泄流能力不足', '出口压力可能持续上升。', '查看泵出口压力和泄流能力。'],
   MODEL_DOMAIN_EXCEEDED: [
     '运行超出模型支持域',
     '本次原生读数超出已验证范围，运行已隔离，此帧不是有效结果。',
@@ -312,10 +315,20 @@ export function diagnosticPresentation(d: DisplayDiagnostic, object = '当前工
     else
       entry = ['操作未完成', '当前操作未通过验证，不能作为有效结果使用。', '保留当前内容，查看技术详情并检查后重试。'];
   }
-  const [title, defaultCause, defaultRemedy] = entry;
+  let [title, defaultCause, defaultRemedy] = entry;
+  if (d.code === 'NATIVE_PORT_PRESSURE_REJECTED' || d.code === 'MODEL_DOMAIN_EXCEEDED') {
+    if (/低于模型压力下限|原生压力≤0/.test(d.message)) title = '油口压力低于模型下限';
+    else if (d.message.includes('工作压差') && d.message.includes('超出模型上限')) title = '油口压差超过模型上限';
+    else if (d.message.includes('超出压力上限')) title = '油口压力超过模型上限';
+    else if (d.message.includes('非有限的压力或流量')) title = '油口压力或流量数值异常';
+    else if (d.message.includes('已达到可用容积')) title = '油腔可用油量耗尽';
+  }
   // Domain rejection carries the measured object, value, basis and failed time.
   // Keep those facts visible instead of replacing them with a generic model error.
   const useOriginal =
+    d.code === 'OVERPRESSURE_RECORDED' ||
+    d.code === 'OVERPRESSURE_WARNING' ||
+    d.code === 'LIMITED_RELIEF_CAPACITY' ||
     d.code === 'MODEL_DOMAIN_EXCEEDED' ||
     d.code === 'PRESSURE_CONTROL_BLOCKED' ||
     d.code === 'NATIVE_PORT_PRESSURE_REJECTED' ||

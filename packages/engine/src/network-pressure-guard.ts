@@ -1,5 +1,5 @@
 import { diagnostic, networkDisplacementRange, type Diagnostic, type NetworkProject } from '@hyd/domain';
-import { networkPortPressureLimitPa } from './hopsan-types.js';
+import { networkPressureWarningPa } from './hopsan-types.js';
 import { connectionGraph, portKey } from './network-graph.js';
 
 /** Proves insufficient steady discharge only for a fixed pump and a single shuttable branch between two ideal nets. */
@@ -49,7 +49,7 @@ export function fixedPumpClosureGuard(project: NetworkProject): { loadId: string
   const branches = reliefs.map((c) => c.parameters.hydraulic);
   if (pump.parameters.relief?.enabled === 1) branches.push(pump.parameters.relief);
   // A nonnegative tank pressure can only reduce the available differential. Use the full limit as an upper bound.
-  const limit = networkPortPressureLimitPa;
+  const limit = networkPressureWarningPa;
   let discharge = leakage * limit;
   for (const branch of branches) {
     const area = branch?.maximumAreaM2,
@@ -64,11 +64,12 @@ export function fixedPumpClosureGuard(project: NetworkProject): { loadId: string
     loadId: load.id,
     diagnostic: {
       ...diagnostic(
-        'PRESSURE_CONTROL_BLOCKED',
+        'LIMITED_RELIEF_CAPACITY',
         `/design/components/${load.id}`,
-        `已拒绝关闭${load.label}。${pump.label}供流 ${(supplyFlow * 60000).toPrecision(4)} L/min；即使压差达到 ${limit / 1e6} MPa，溢流与内泄合计最多 ${(discharge * 60000).toPrecision(4)} L/min。当前开口保持。`,
+        `${load.label}已关闭。${pump.label}供流 ${(supplyFlow * 60000).toPrecision(4)} L/min；即使压差达到 ${limit / 1e6} MPa，溢流与内泄合计最多 ${(discharge * 60000).toPrecision(4)} L/min，仿真继续。`,
       ),
-      suggestion: '保留通流开口，或在工程中核对并配置容量足够的溢流回路后重新初始化。',
+      severity: 'warning',
+      suggestion: '关注出口压力，或在工程中核对并配置容量足够的溢流回路后重新初始化。',
     },
   };
 }

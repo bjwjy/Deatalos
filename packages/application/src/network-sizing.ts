@@ -150,6 +150,9 @@ export function capturedCalculationRecord(capture: NetworkExportCapture): Result
   const ref = capture.view.document.design.pressureReference;
   const offset = ref.kind === 'gauge' ? (ref.absoluteReferencePa ?? 0) : 0;
   const pumps = capture.view.document.design.components.filter((c) => c.typeId === 'pump').map((c) => c.id);
+  const pipes = capture.view.document.design.connections.filter(
+    (edge) => edge.kind === 'pipe' && edge.oilStorage === 'geometry',
+  );
   const inlets = new Map<string, { minimum: number; time: number }>();
   for (const [i, s] of samples.entries()) {
     const p = new Map<string, number>(),
@@ -158,14 +161,28 @@ export function capturedCalculationRecord(capture: NetworkExportCapture): Result
     for (const r of s.readings)
       if (r.location.kind === 'port' && r.quantity === 'pressure' && r.value.kind === 'known')
         p.set(r.location.componentId + ':' + r.location.portId, r.value.value);
+    for (const r of s.readings) {
+      if (r.location.kind === 'node' && r.quantity === 'pressure' && r.value.kind === 'known')
+        p.set('@' + r.location.nodeId, r.value.value);
+    }
+    for (const pipe of pipes) {
+      const ends = [pipe.from, pipe.to].map((end) =>
+        p.get(end.kind === 'node' ? '@' + end.nodeId : end.componentId + ':' + end.portId),
+      );
+      const [up, down] = ends;
+      if (up !== undefined && down !== undefined) p.set('管路 ' + pipe.id, Math.min(up, down));
+    }
     for (const pump of pumps) {
       const pressure = p.get(pump + ':S');
       if (pressure !== undefined && pressure < (inlets.get(pump)?.minimum ?? Infinity))
         inlets.set(pump, { minimum: pressure, time: s.identity.timeS });
     }
     for (const r of s.readings) {
-      if (r.quantity !== 'cavity-volume' || r.location.kind !== 'port') continue;
-      const key = r.location.componentId + ':' + r.location.portId;
+      if (r.quantity !== 'cavity-volume' || (r.location.kind !== 'port' && r.location.kind !== 'connection')) continue;
+      const key =
+        r.location.kind === 'port'
+          ? r.location.componentId + ':' + r.location.portId
+          : '管路 ' + r.location.connectionId;
       const state = ports.get(key) ?? { peak: 0, empty: false, gap: i !== 0, count: 0 };
       ports.set(key, state);
       seen.add(key);

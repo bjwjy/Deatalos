@@ -1,6 +1,6 @@
 import type { Diagnostic, MotorCurveSegment, networkModelSetVersion, NetworkNativeStepS } from '@hyd/domain';
 import type { ConnectionGraph } from './network-graph.js';
-export const networkPortPressureLimitPa = 70e6;
+export const networkPressureWarningPa = 70e6;
 export interface NativePort {
   readonly component: string;
   readonly port: string;
@@ -13,13 +13,25 @@ export interface NativeComponent {
   readonly start: readonly (readonly [string, string, number])[];
 }
 export interface PortBinding {
+  readonly pipeAccumulation?: { readonly ref: NativePort; readonly sign: number };
   readonly key: string;
+  /** Project terminal and its internal hydraulic ports, used for precise stop locations. */
+  readonly chamberPressure?: NativePort;
+  readonly diagnosticSources: readonly NativePort[];
   readonly pressure: readonly NativePort[];
   readonly flow: readonly { readonly ref: NativePort; readonly sign: number }[];
   readonly unknownFlow: string | null;
   readonly cavity?: NativePort;
+  readonly cavityShare?: number;
+  readonly ownsCavity?: boolean;
+  readonly prescribedFloor?: true;
+  /** Actual pressure/flow of a massless lock work junction solved in this substep. */
+  readonly balancedStub?: true;
+  /** Far side of a positive linear resistance connected to a physical pressure floor. */
+  readonly zeroFlowReference?: NativePort;
 }
 export interface MappingOptions {
+  readonly monitorLowPressure?: true;
   readonly lowPressureModel?: 'equivalent-cavity-v1';
   readonly nativeStepS: NetworkNativeStepS;
   readonly junctionPolicy: 'strict' | 'tlm-limit';
@@ -32,6 +44,7 @@ export interface MappingPlan {
   readonly version: 1;
   readonly graph: ConnectionGraph;
   readonly options: MappingOptions;
+  readonly closureAdvisory?: { readonly loadId: string; readonly diagnostic: Diagnostic };
   readonly pressureOffsetPa: number;
   readonly components: readonly NativeComponent[];
   readonly connections: readonly (readonly [string, string, string, string])[];

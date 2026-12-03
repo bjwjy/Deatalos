@@ -99,7 +99,8 @@ async function handle(input: unknown): Promise<unknown> {
     let candidateBackend: HopsanBackend | null = null;
     let committed = false;
     try {
-      const created = await openBackend(request.project, request.mapping, undefined, (percent, stage) => {
+      const mapping = { ...request.mapping, ...(request.autoLowPressure ? { monitorLowPressure: true as const } : {}) };
+      const created = await openBackend(request.project, mapping, undefined, (percent, stage) => {
         send({ event: 'initialization-progress', percent, stage });
       });
       if (!created.ok) return created;

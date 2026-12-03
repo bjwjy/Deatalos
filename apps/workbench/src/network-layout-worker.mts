@@ -1,4 +1,4 @@
-import { planNetworkLayout } from '@hyd/application';
+import { planNetworkLayout } from '@hyd/application/network-layout';
 import { ContractReader, diagnostic } from '@hyd/domain';
 
 // Static compute-only adapter: same planner/score/search, no files, kernel or UI.

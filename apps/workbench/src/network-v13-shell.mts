@@ -79,9 +79,9 @@ export function setupNetworkWhiteInterface(): void {
   setupNetworkToolbarMotion();
   setupNetworkLibraryMotion();
   setupNetworkTooltips();
-  setupNetworkDrawer();
   setupNetworkStatusCardMotion();
   setupNetworkShortcutPresentation();
+  setupNetworkDrawer();
   setupNetworkTheme(setupNetworkGlass());
   setupNetworkOperationVisibility();
 }

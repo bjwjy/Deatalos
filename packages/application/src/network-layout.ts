@@ -8,11 +8,20 @@ import {
   type Result,
 } from '@hyd/domain';
 import type { NetworkDraftSession } from './network-draft.js';
+import {
+  arrangeValveNames,
+  networkArrangementLabelOffsets,
+  type ArrangementLabelOffsets,
+} from './network-arrangement-labels.js';
 import { networkDrawingRoutes, networkTreeGeometry } from './network-routing.js';
 import { planNetworkComponentPositions, planNetworkJunctionPositions } from './network-layout-placement.js';
-import { optimizeNetworkDrawing, type OptimizedNetworkDrawing } from './network-routing-optimization.js';
 import {
-  hasCurrentArrangement,
+  optimizeNetworkDrawing,
+  refineSavedWorkLines,
+  type OptimizedNetworkDrawing,
+} from './network-routing-optimization.js';
+import {
+  reusableArrangement,
   readTreeRoutes,
   saveTreeRoutes,
   networkTreeRouteCacheKey,
@@ -101,18 +110,41 @@ const fail = (message: string): Result<never> => ({
 });
 /** Entire layout/routing plan is previewed before a single layout-only transaction. */
 export function planNetworkLayout(document: unknown, input: unknown): Result<NetworkLayoutPlan> {
+  return planLayoutDocument(document, input, true);
+}
+
+function planLayoutDocument(document: unknown, input: unknown, refinePortDetours: boolean): Result<NetworkLayoutPlan> {
   const parsed = parseNetworkProject(document);
   if (!parsed.ok) return parsed;
   const request = readRequest(input);
   if (!request.ok) return request;
   const project = parsed.value,
     req = request.value;
-  if (req.kind === 'arrangement' && hasCurrentArrangement(project, networkTreeGeometry))
-    return { ok: true, value: immutable({ request: req, document: project, changedIds: [] }) };
+  if (req.kind === 'arrangement') {
+    const cached = reusableArrangement(project, networkTreeGeometry);
+    if (cached) {
+      if (cached.needsValveNames) {
+        const old = networkArrangementLabelOffsets(project);
+        const previous = [...old].map(([componentId, dx]) => ({ componentId, dx }));
+        const local = cached.refineWorkLines
+          ? refineSavedWorkLines(project, networkTreeGeometry, cached.paths, previous)
+          : { paths: cached.paths, labelOffsets: previous };
+        const names = arrangeValveNames(project, local.paths, local.labelOffsets);
+        if (
+          names.length !== old.size ||
+          names.some(({ componentId, dx }) => old.get(componentId) !== dx) ||
+          local.paths !== cached.paths
+        )
+          return drawingPlan(project, req, project, local.paths, undefined, names);
+      }
+      return { ok: true, value: immutable({ request: req, document: project, changedIds: [] }) };
+    }
+  }
   if (req.kind === 'arrangement') {
     const grouped = arrangeIndependentCircuits(
       project,
-      (part) => planNetworkLayout(part, req),
+      // The group packer can still translate or reroute these paths relative to user text.
+      (part) => planLayoutDocument(part, req, false),
       (part) => planNetworkLayout(part, { kind: 'routing', connectionIds: null }),
     );
     if (grouped) return grouped.ok ? drawingPlan(project, req, grouped.value.project, grouped.value.paths) : grouped;
@@ -216,7 +248,7 @@ export function planNetworkLayout(document: unknown, input: unknown): Result<Net
         routes: working.value.layout.routes.map((r) => ({ connectionId: r.connectionId, mode: 'avoid' as const })),
       },
     };
-    const optimized = optimizeNetworkDrawing(ready, networkTreeGeometry, 'arrangement');
+    const optimized = optimizeNetworkDrawing(ready, networkTreeGeometry, 'arrangement', refinePortDetours);
     if (optimized.ok) return optimizedPlan(project, req, optimized.value);
     if (ready.design.connections.length) {
       const repaired = repairFallbackDrawing(
@@ -273,21 +305,42 @@ function optimizedPlan(
   request: NetworkLayoutRequest,
   result: OptimizedNetworkDrawing,
 ): Result<NetworkLayoutPlan> {
-  return drawingPlan(before, request, result.drawing.project, result.drawing.paths, {
-    metrics: result.metrics,
-    method: result.method,
-    trials: result.trials,
-  });
+  return drawingPlan(
+    before,
+    request,
+    result.drawing.project,
+    result.drawing.paths,
+    {
+      metrics: result.metrics,
+      method: result.method,
+      trials: result.trials,
+    },
+    result.labelOffsets,
+  );
 }
+function movedLabelIds(before: NetworkProject, after: NetworkProject): string[] {
+  const old = networkArrangementLabelOffsets(before),
+    next = networkArrangementLabelOffsets(after);
+  return [...new Set([...old.keys(), ...next.keys()])].filter((id) => old.get(id) !== next.get(id));
+}
+
 function drawingPlan(
   before: NetworkProject,
   request: NetworkLayoutRequest,
   project: NetworkProject,
   paths: ReadonlyMap<string, readonly Point[]>,
   analysis?: NetworkLayoutPlan['analysis'],
+  labelOffsets?: ArrangementLabelOffsets,
 ): Result<NetworkLayoutPlan> {
   const parsed = parseNetworkProject(
-    saveTreeRoutes(project, paths, request.kind === 'arrangement' ? 'arrangement' : undefined),
+    saveTreeRoutes(
+      project,
+      paths,
+      request.kind === 'arrangement' ? 'arrangement' : undefined,
+      request.kind === 'arrangement'
+        ? arrangeValveNames(project, paths, labelOffsets ?? [], networkArrangementLabelOffsets(before))
+        : undefined,
+    ),
   );
   if (!parsed.ok) return parsed;
   const document = parsed.value,
@@ -303,6 +356,7 @@ function drawingPlan(
     if (old?.x !== p.x || old?.y !== p.y || (old.rotation ?? 0) !== (p.rotation ?? 0) || old.mirrored !== p.mirrored)
       changedIds.push(p.componentId);
   }
+  for (const id of movedLabelIds(before, document)) if (!changedIds.includes(id)) changedIds.push(id);
   for (const p of document.layout.nodes) {
     const old = before.layout.nodes.find((n) => n.nodeId === p.nodeId);
     if (old?.x !== p.x || old?.y !== p.y) changedIds.push(p.nodeId);
@@ -380,6 +434,8 @@ function readPreparedPlan(
     ...source.design.connections.map((e) => e.id),
   ]);
   if (changedIds.some((id) => !ids.has(id))) return fail('后台布局回复包含不存在的对象。');
+  if (expected.kind === 'arrangement' && movedLabelIds(source, value.document).some((id) => !changedIds.includes(id)))
+    return fail('后台整理回复遗漏了已改变位置的元件名称。');
   if (expected.kind === 'routing') {
     if (
       canonical(value.document.layout.components) !== canonical(source.layout.components) ||

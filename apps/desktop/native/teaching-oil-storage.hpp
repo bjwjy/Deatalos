@@ -1,5 +1,6 @@
 #pragma once
 #include "ComponentEssentials.h"
+#include "teaching-port-diagnostic.hpp"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -12,12 +13,21 @@ class HydraulicTeachingOilStorage : public hopsan::ComponentC {
     std::vector<Terminal> terminals;
     double *volume, *bulkModulus, *initialPressure, *cavityOut;
     double inventory=0;
+    bool supplyPump=false, stopAtFloor=false;
+    double *availableFlow;
 
     void publish(bool initialize) {
         const double pressure=(*bulkModulus / *volume)*std::max(0.0,inventory);
-        if (!std::isfinite(pressure) || !std::isfinite(inventory) || inventory<=-*volume) {
+        if (!publishPumpSupply(supplyPump, inventory, *volume, mTimestep, *availableFlow) &&
+            exhaustedOilVolume(*this, "H", inventory, *volume)) return;
+        if (!std::isfinite(pressure) || !std::isfinite(inventory)) {
             stopSimulation("Teaching oil storage outside finite liquid/cavity domain");
             return;
+        }
+        if (stopAtFloor && inventory<=0) {
+            HydraulicPortFault fault;
+            fault.observe("H",inventory*(*bulkModulus / *volume),0,0,true);
+            if (fault.stop(*this)) return;
         }
         *cavityOut=std::max(0.0,-inventory);
         for (const auto &terminal:terminals) {
@@ -30,6 +40,9 @@ public:
     static hopsan::Component *Creator() { return new HydraulicTeachingOilStorage(); }
     void configure() {
         port=addPowerMultiPort("P","NodeHydraulic");
+        addConstant("stopAtFloor","Stop the liquid-only chamber at its floor","",false,stopAtFloor);
+        addConstant("supplyPump","A single pump draws from this inventory","",false,supplyPump);
+        addOutputVariable("availableFlow","Liquid available to pump this substep","m^3/s",0,&availableFlow);
         addInputVariable("V","Declared equivalent oil volume","m^3",.00015,&volume);
         addInputVariable("Beta","Oil bulk modulus","Pa",1e9,&bulkModulus);
         addInputVariable("p0","Initial native pressure","Pa",1e5,&initialPressure);

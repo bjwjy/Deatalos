@@ -1,4 +1,5 @@
 import {
+  limits,
   networkDefinitions,
   physicalPipeModel,
   physicalPipeParameters,
@@ -44,10 +45,10 @@ const object = (properties: Readonly<Record<string, Schema>>, optional: readonly
   required: Object.keys(properties).filter((k) => !optional.includes(k)),
   additionalProperties: false,
 });
-const array = (items: Schema, maxItems: number): Schema => ({
+const array = (items: Schema, maxItems?: number): Schema => ({
   type: 'array',
   items,
-  maxItems,
+  ...(maxItems === undefined ? {} : { maxItems }),
 });
 const params = (list: readonly SIParameter[]) =>
   object(Object.fromEntries(list.map((p) => [p.key, number(p.minimum, p.maximum)])));
@@ -262,6 +263,17 @@ export function networkProjectSchema(): Schema {
                     },
                     300,
                   ),
+                  ...(!['tank', 'pressure-source', 'volume', 'cylinder'].includes(d.typeId) &&
+                  d.ports.some((p) => p.domain === 'hydraulic')
+                    ? {
+                        portOilVolumesM3: object(
+                          Object.fromEntries(
+                            d.ports.filter((p) => p.domain === 'hydraulic').map((p) => [p.id, number(1e-8, 100)]),
+                          ),
+                          d.ports.map((p) => p.id),
+                        ),
+                      }
+                    : {}),
                   ...(d.typeId === 'valve' ? { valveActuation } : {}),
                   ...(d.id === 'teaching:variable-motor' ? { motorDisplacementCurve, externalMotorControl } : {}),
                   ...(d.typeId === 'adjustable-pressure-switch' ? { pressureSwitchOutput } : {}),
@@ -272,6 +284,7 @@ export function networkProjectSchema(): Schema {
                 [
                   'valveActuation',
                   'parameterRules',
+                  'portOilVolumesM3',
                   'controller',
                   'controllerColor',
                   'motorDisplacementCurve',
@@ -281,7 +294,7 @@ export function networkProjectSchema(): Schema {
               ),
             ),
           },
-          30,
+          limits.networkComponents,
         ),
         nodes: array(
           object({
@@ -289,26 +302,27 @@ export function networkProjectSchema(): Schema {
             kind: literal('ideal-hydraulic'),
             label: text(0, 60),
           }),
-          60,
+          limits.networkJunctions,
         ),
-        connections: array(
-          {
-            oneOf: [
-              object({ ...connection, kind: literal('signal') }),
-              object({
-                ...connection,
-                kind: literal('ideal'),
-              }),
-              object({
+        connections: array({
+          oneOf: [
+            object({ ...connection, kind: literal('signal') }),
+            object({
+              ...connection,
+              kind: literal('ideal'),
+            }),
+            object(
+              {
                 ...connection,
                 kind: literal('pipe'),
                 model: model(physicalPipeModel),
                 parameters: params(physicalPipeParameters),
-              }),
-            ],
-          },
-          60,
-        ),
+                oilStorage: literal('geometry'),
+              },
+              ['oilStorage'],
+            ),
+          ],
+        }),
         initialConditions: array(
           {
             oneOf: [
@@ -334,7 +348,7 @@ export function networkProjectSchema(): Schema {
               }),
             ],
           },
-          30,
+          limits.networkComponents,
         ),
       }),
       layout: object(
@@ -377,29 +391,26 @@ export function networkProjectSchema(): Schema {
               },
               ['rotation', 'scale', 'mirrored'],
             ),
-            30,
+            limits.networkComponents,
           ),
           nodes: array(
             object({
               nodeId: id,
               ...coordinates,
             }),
-            60,
+            limits.networkJunctions,
           ),
-          routes: array(
-            {
-              oneOf: [
-                object({ connectionId: id, mode: literal('auto') }),
-                object({ connectionId: id, mode: literal('avoid') }),
-                object({
-                  connectionId: id,
-                  mode: literal('manual'),
-                  points: { ...array(object(coordinates), 64), minItems: 1 },
-                }),
-              ],
-            },
-            60,
-          ),
+          routes: array({
+            oneOf: [
+              object({ connectionId: id, mode: literal('auto') }),
+              object({ connectionId: id, mode: literal('avoid') }),
+              object({
+                connectionId: id,
+                mode: literal('manual'),
+                points: { ...array(object(coordinates), 64), minItems: 1 },
+              }),
+            ],
+          }),
           viewport: object({ centerX: number(-1e6, 1e6), centerY: number(-1e6, 1e6), zoom: number(0.0001, 8) }),
         },
         ['viewport', 'probes', 'texts'],

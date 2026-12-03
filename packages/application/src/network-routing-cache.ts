@@ -1,4 +1,6 @@
-import { limits, type NetworkProject } from '@hyd/domain';
+import { limits, networkTextLayout, type NetworkProject } from '@hyd/domain';
+import { hasOpenPortDetour, hasStaggeredWorkLines } from './network-routing-readability.js';
+import type { ArrangementLabelOffsets } from './network-arrangement-labels.js';
 import { canonical } from './content.js';
 import { samePoint, segments, type Point, type TreeGeometry } from './network-tree-geometry.js';
 
@@ -14,19 +16,38 @@ function geometryKey(project: NetworkProject): string {
     junctions: project.layout.nodes,
   });
 }
-const arrangementPolicy = 'verified-routing-v6';
+/** Only explicit arrangement depends on drawing annotations. Pan, zoom and text edits
+ * keep displaying the saved pipe paths even if their label clearance needs rechecking. */
+function annotationGeometryKey(project: NetworkProject): string | undefined {
+  const texts = project.layout.texts ?? [],
+    probes = project.layout.probes ?? [];
+  if (!texts.length && !probes.length) return undefined;
+  return canonical({
+    texts: texts.map((t) => [t.id, t.x, t.y, t.width, networkTextLayout(t).height]),
+    probes: probes.map((p) => [p.probeId, p.x, p.y]),
+  });
+}
+const previousArrangementPolicy = 'port-aware-series-v11';
+const alignedPortPolicy = 'aligned-port-refinement-v12';
+const arrangementPolicy = 'valve-name-clearance-v13';
 export function saveTreeRoutes(
   project: NetworkProject,
   paths: ReadonlyMap<string, readonly Point[]>,
-  purpose?: 'arrangement',
+  purpose?: 'arrangement' | 'paste',
+  labelOffsets?: ArrangementLabelOffsets,
 ): NetworkProject {
+  const annotationKey = purpose === 'arrangement' ? annotationGeometryKey(project) : undefined;
   return {
     ...project,
     extensions: {
       ...project.extensions,
       [networkTreeRouteCacheKey]: {
-        version: 1,
+        version: purpose === 'paste' && paths.size < project.design.connections.length ? 2 : 1,
         ...(purpose === 'arrangement' ? { arrangementPolicy } : {}),
+        ...(purpose === 'arrangement' && labelOffsets?.length
+          ? { labelOffsets: labelOffsets.map(({ componentId, dx }) => ({ componentId, dx })) }
+          : {}),
+        ...(annotationKey === undefined ? {} : { annotationKey }),
         geometryKey: geometryKey(project),
         paths: [...paths].map(([connectionId, points]) => ({
           connectionId,
@@ -37,15 +58,46 @@ export function saveTreeRoutes(
   };
 }
 const record = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
-/** Repeating the same bounded search on its own output is a no-op until geometry or route modes change. */
-export function hasCurrentArrangement(project: NetworkProject, geometry: TreeGeometry): boolean {
+/** Read only the optional presentation hint of a complete, current arrangement. */
+export function readArrangementLabelRows(project: NetworkProject): unknown {
   const payload: unknown = project.extensions[networkTreeRouteCacheKey];
-  return (
-    record(payload) &&
-    payload.arrangementPolicy === arrangementPolicy &&
-    project.layout.routes.every((r) => r.mode === 'avoid') &&
-    readTreeRoutes(project, geometry)?.size === project.design.connections.length
-  );
+  if (
+    !record(payload) ||
+    payload.version !== 1 ||
+    (payload.arrangementPolicy !== arrangementPolicy && payload.arrangementPolicy !== alignedPortPolicy) ||
+    !Array.isArray(payload.labelOffsets) ||
+    !payload.labelOffsets.length ||
+    payload.labelOffsets.length > project.design.components.length ||
+    !project.layout.routes.every((r) => r.mode === 'avoid') ||
+    payload.geometryKey !== geometryKey(project)
+  )
+    return undefined;
+  return payload.labelOffsets;
+}
+/** Repeating the same bounded search on its own output is a no-op until geometry or route modes change. */
+export function reusableArrangement(
+  project: NetworkProject,
+  geometry: TreeGeometry,
+): { paths: ReadonlyMap<string, readonly Point[]>; needsValveNames: boolean; refineWorkLines: boolean } | null {
+  const payload: unknown = project.extensions[networkTreeRouteCacheKey];
+  if (
+    !record(payload) ||
+    ![arrangementPolicy, alignedPortPolicy, previousArrangementPolicy].some((p) => p === payload.arrangementPolicy) ||
+    !project.layout.routes.every((r) => r.mode === 'avoid')
+  )
+    return null;
+  const paths = readTreeRoutes(project, geometry);
+  if (!paths || paths.size !== project.design.connections.length) return null;
+  if (payload.arrangementPolicy === previousArrangementPolicy) {
+    if (project.design.connections.every((e) => e.kind === 'ideal') && hasOpenPortDetour(project, paths, geometry))
+      return null;
+  } else if (payload.annotationKey !== annotationGeometryKey(project)) return null;
+  const needsValveNames = payload.arrangementPolicy !== arrangementPolicy;
+  const refineWorkLines =
+    needsValveNames &&
+    project.design.connections.every((e) => e.kind === 'ideal') &&
+    hasStaggeredWorkLines(project, paths);
+  return { paths, needsValveNames, refineWorkLines };
 }
 /** Treat persisted extension content as untrusted; do not coerce or supply missing coordinates. */
 export function readTreeRoutes(
@@ -55,10 +107,11 @@ export function readTreeRoutes(
   const payload: unknown = project.extensions[networkTreeRouteCacheKey];
   if (
     !record(payload) ||
-    payload.version !== 1 ||
+    (payload.version !== 1 && payload.version !== 2) ||
     payload.geometryKey !== geometryKey(project) ||
     !Array.isArray(payload.paths) ||
-    payload.paths.length !== project.design.connections.length
+    (payload.version === 1 && payload.paths.length !== project.design.connections.length) ||
+    payload.paths.length > project.design.connections.length
   )
     return null;
   const paths = new Map<string, readonly Point[]>();
@@ -93,24 +146,34 @@ export function readTreeRoutes(
         return null;
       points.push({ x: raw.x, y: raw.y });
     }
-    const a = geometry.position(project, edge.from),
-      b = geometry.position(project, edge.to),
-      first = points[0],
-      last = points.at(-1);
-    if (!a || !b || !first || !last || !samePoint(a, first) || !samePoint(b, last)) return null;
-    const spans = segments(points);
-    for (const [i, { from, to }] of spans.entries()) {
-      if (from.x !== to.x && from.y !== to.y) return null;
-      const obstacles = boxes.filter(
-        (box) =>
-          !(
-            (i === 0 && edge.from.kind === 'port' && edge.from.componentId === box.id) ||
-            (i === spans.length - 1 && edge.to.kind === 'port' && edge.to.componentId === box.id)
-          ),
-      );
-      if (!geometry.clear(from, to, obstacles)) return null;
-    }
+    if (!validTreePath(project, geometry, boxes, edge, points)) return null;
     paths.set(edge.id, points);
   }
   return paths;
+}
+export function validTreePath(
+  project: NetworkProject,
+  geometry: TreeGeometry,
+  boxes: ReturnType<TreeGeometry['obstacles']>,
+  edge: NetworkProject['design']['connections'][number],
+  points: readonly Point[],
+): boolean {
+  const a = geometry.position(project, edge.from),
+    b = geometry.position(project, edge.to),
+    first = points[0],
+    last = points.at(-1);
+  if (!a || !b || !first || !last || !samePoint(a, first) || !samePoint(b, last)) return false;
+  const spans = segments(points);
+  for (const [i, { from, to }] of spans.entries()) {
+    if (from.x !== to.x && from.y !== to.y) return false;
+    const obstacles = boxes.filter(
+      (box) =>
+        !(
+          (i === 0 && edge.from.kind === 'port' && edge.from.componentId === box.id) ||
+          (i === spans.length - 1 && edge.to.kind === 'port' && edge.to.componentId === box.id)
+        ),
+    );
+    if (!geometry.clear(from, to, obstacles)) return false;
+  }
+  return true;
 }

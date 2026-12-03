@@ -3,6 +3,7 @@
 // Main opening follows a force balance; the feed restriction and pilot stage
 // carry a real, conserved pilot flow. This is not a vendor-calibrated DB model.
 #include "ComponentEssentials.h"
+#include "teaching-port-diagnostic.hpp"
 #include <cmath>
 
 class HydraulicTeachingPilotRelief : public hopsan::ComponentQ {
@@ -11,20 +12,19 @@ class HydraulicTeachingPilotRelief : public hopsan::ComponentQ {
     double *setting, *feedArea, *pilotArea, *coefficient, *density;
     double *diameter, *stiffness, *preload, *maximumTravel;
 
-    double flowAtDifferential(double dp) const {
-        if (dp <= *setting) return 0;
-        // q_feed = Cq*Af*sqrt(2*(dp-pc)/rho)
-        // q_pilot = Cq*Ap*sqrt(2*(pc-setting)/rho)
-        // Their unique steady intersection gives pc relative to drain T.
+    double flowAboveCracking(double excess) const {
+        if (excess <= 0) return 0;
+        // Solve for the feed restriction's pressure drop directly. Subtracting
+        // chamber pressure from dp loses this drop near the cracking point.
         const double af2 = *feedArea * *feedArea;
         const double ap2 = *pilotArea * *pilotArea;
-        const double pc = (af2 * dp + ap2 * *setting) / (af2 + ap2);
-        const double pilot = *coefficient * *feedArea * std::sqrt(2 * (dp-pc) / *density);
+        const double feedDrop = excess * (ap2 / (af2 + ap2));
+        const double pilot = *coefficient * *feedArea * std::sqrt(2 * feedDrop / *density);
         const double forceArea = 3.141592653589793 * *diameter * *diameter / 4;
         const double lift = std::fmin(*maximumTravel,
-            std::fmax(0.0, (forceArea * (dp-pc) - *preload) / *stiffness));
+            std::fmax(0.0, (forceArea * feedDrop - *preload) / *stiffness));
         const double mainArea = 3.141592653589793 * *diameter * lift;
-        return pilot + *coefficient * mainArea * std::sqrt(2 * dp / *density);
+        return pilot + *coefficient * mainArea * std::sqrt(2 * (*setting + excess) / *density);
     }
 public:
     static hopsan::Component *Creator() { return new HydraulicTeachingPilotRelief(); }
@@ -60,18 +60,20 @@ public:
     void simulateOneTimestep() {
         const double dc = *wave1 - *wave2;
         const double impedance = *z1 + *z2;
-        double low = 0, high = std::fmax(0.0, dc);
+        const double available = std::fmax(0.0, dc - *setting);
+        double low = 0, high = available;
         // Local constitutive root only. Hopsan retains ownership of the network.
-        for (int i=0; i<60; ++i) {
-            const double dp = (low + high) / 2;
-            if (dp + impedance * flowAtDifferential(dp) > dc) high = dp;
-            else low = dp;
+        for (int i=0; i<60 && impedance>0 && high>low; ++i) {
+            const double excess = (low + high) / 2;
+            if (excess + impedance * flowAboveCracking(excess) > available) high = excess;
+            else low = excess;
         }
-        const double q = flowAtDifferential((low + high) / 2);
+        const double q = flowAboveCracking(impedance==0 ? available : (low+high)/2);
         const double a = *wave1 - *z1*q, b = *wave2 + *z2*q;
-        if (!std::isfinite(q) || !std::isfinite(a) || !std::isfinite(b) || a < -1e-5 || b < -1e-5) {
-            stopSimulation("Pilot relief outside non-cavitating domain"); return;
-        }
+        HydraulicPortFault fault;
+        fault.observe("P1", a, -q);
+        fault.observe("P2", b, q);
+        if (fault.stop(*this)) return;
         *flow1 = -q; *flow2 = q; *pressure1 = a; *pressure2 = b;
     }
 };

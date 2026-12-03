@@ -1,7 +1,6 @@
 import {
   darcyFrictionFactor,
   diagnostic,
-  limits,
   type NetworkComponent,
   type NetworkConnection,
   type NetworkEndpoint,
@@ -62,8 +61,7 @@ type ReturnTopology = {
 };
 
 export const returnTreeLimits = Object.freeze({
-  cylinders: Math.floor((limits.components - 2) / 2),
-  connections: limits.connections,
+  cylinders: 14,
 });
 
 const fail = (message: string): Result<never> => ({

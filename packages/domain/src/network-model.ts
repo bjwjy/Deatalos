@@ -31,6 +31,8 @@ export interface NetworkComponent {
   readonly model: ModelReference;
   readonly label: string;
   readonly parameters: Readonly<Record<string, Parameters>>;
+  /** Additional physical oil volume connected at each selected hydraulic terminal, in m³. */
+  readonly portOilVolumesM3?: Readonly<Record<string, number>>;
   readonly motorDisplacementCurve?: MotorDisplacementCurve;
   readonly externalMotorControl?: ExternalMotorControl;
   readonly pressureSwitchOutput?: { readonly mode: 'switch' | 'analog' } & ControlPressureRange;
@@ -58,6 +60,7 @@ export type NetworkConnection = {
   | { readonly kind: 'signal' }
   | {
       readonly kind: 'pipe';
+      readonly oilStorage?: 'geometry';
       readonly model: ModelReference;
       readonly parameters: Parameters;
     }
@@ -263,6 +266,7 @@ export interface NetworkReading {
   readonly quantity:
     | 'pressure'
     | 'flow'
+    | 'chamber-pressure'
     | 'core-flow'
     | 'differential-pressure'
     | 'pressure-switch-state'
@@ -277,6 +281,7 @@ export interface NetworkReading {
     | 'power'
     | 'oil-volume'
     | 'cavity-volume'
+    | 'connected-cavity-volume'
     | 'gas-volume'
     | 'gas-pressure'
     | 'compression-energy'

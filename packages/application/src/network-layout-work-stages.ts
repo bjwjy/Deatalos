@@ -47,20 +47,38 @@ function connectedPorts(project: NetworkProject): ReadonlyMap<string, readonly P
 
 /** Find the order of an unambiguous work line from its actuator oil port.
  * A tap is a side connection. It cannot create a shortcut to a second oil line. */
-export function networkLayoutWorkStages(project: NetworkProject): WorkStages {
+export function networkLayoutWorkStages(project: NetworkProject, minimumControlDepth: number): WorkStages {
   const profiles = new Map(project.design.components.map((c) => [c.id, networkLayoutProfiles[c.typeId]]));
   const rows = new Map<string, WorkRow>(),
     shared = new Set<string>();
+  const isSeriesProtection = (p: (typeof networkLayoutProfiles)[string]) =>
+    p?.role === 'protection' && p.ports.A === 'through' && p.ports.B === 'through';
   if (
     ![...profiles.values()].some(
-      (p) => p?.role === 'divider' || p?.role === 'flow-control' || p?.role === 'pressure-stage',
+      (p) => p && (['divider', 'inline', 'flow-control', 'pressure-stage'].includes(p.role) || isSeriesProtection(p)),
     )
   )
     return { rows, shared };
   const nets = connectedPorts(project);
   const isTap = (p: Port) => profiles.get(p.componentId)?.ports[p.portId] === 'tap';
   const neighbors = (p: Port) => (nets.get(key(p)) ?? []).filter((peer) => key(peer) !== key(p));
+  // X takes pressure from this net; it does not continue the working-flow path.
+  const mainPeers = (peers: readonly Port[]) =>
+    peers.filter((p) => !isTap(p) && profiles.get(p.componentId)?.ports[p.portId] !== 'pilot');
   const primary = new Set(['through', 'inlet', 'outlet', 'high-pressure']);
+  // Only the two registered main ports can carry the series path through a component.
+  const seriesExit = (entry: Port) => {
+    const profile = profiles.get(entry.componentId);
+    if (
+      !profile ||
+      (!['inline', 'pressure-stage', 'flow-control'].includes(profile.role) && !isSeriesProtection(profile))
+    )
+      return undefined;
+    const ports = Object.entries(profile.ports).filter(([, use]) => use && primary.has(use));
+    if (ports.length !== 2 || !ports.some(([port]) => port === entry.portId)) return undefined;
+    const other = ports.find(([port]) => port !== entry.portId);
+    return other && { kind: 'port' as const, componentId: entry.componentId, portId: other[0] };
+  };
   const splitClaims = new Map<string, { actuator: string; port: string; members: Map<string, number> }[]>();
   const ambiguous = new Set<string>();
   const claim = (actuator: string, members: ReadonlyMap<string, number>) => {
@@ -81,7 +99,7 @@ export function networkLayoutWorkStages(project: NetworkProject): WorkStages {
         members = new Map<string, number>();
       while (true) {
         const peers = neighbors(current);
-        const line = peers.filter((p) => !isTap(p));
+        const line = mainPeers(peers);
         const next = line.length === 1 ? line[0] : undefined;
         if (!next || seen.has(next.componentId)) break;
         for (const tap of peers.filter(isTap)) members.set(tap.componentId, Math.max(1, depth - 1));
@@ -89,8 +107,27 @@ export function networkLayoutWorkStages(project: NetworkProject): WorkStages {
           part = profiles.get(id),
           use = part?.ports[next.portId];
         if (part?.role === 'directional' && use === 'work') {
-          if (hasStage) {
-            members.set(id, depth);
+          // Follow a valve's dedicated feed upstream, stopping at a real tee or an ineligible port.
+          const inlet = Object.entries(part.ports).find(([, role]) => role === 'inlet');
+          let feed: Port | undefined = inlet && { kind: 'port', componentId: id, portId: inlet[0] };
+          const controlDepth = Math.max(minimumControlDepth, depth);
+          let supplyDepth = controlDepth;
+          while (feed) {
+            const peers = neighbors(feed),
+              main = mainPeers(peers);
+            const entry = main.length === 1 ? main[0] : undefined;
+            if (!entry || seen.has(entry.componentId)) break;
+            const use = profiles.get(entry.componentId)?.ports[entry.portId];
+            if (use !== 'outlet' && use !== 'high-pressure' && use !== 'through') break;
+            feed = seriesExit(entry);
+            if (!feed) break;
+            seen.add(entry.componentId);
+            members.set(entry.componentId, ++supplyDepth);
+            for (const tap of peers.filter(isTap)) members.set(tap.componentId, supplyDepth);
+          }
+          // With two or more series devices the opposite work line can give the valve a shorter graph distance.
+          if (hasStage || depth >= 3 || supplyDepth > controlDepth) {
+            members.set(id, controlDepth);
             claim(actuator, members);
           }
           break;
@@ -106,16 +143,13 @@ export function networkLayoutWorkStages(project: NetworkProject): WorkStages {
           }
           break;
         }
-        if (!part || !use || !primary.has(use) || !['inline', 'flow-control', 'pressure-stage'].includes(part.role))
-          break;
-        const exit = Object.entries(part.ports).find(
-          ([port, role]) => port !== next.portId && role !== undefined && primary.has(role),
-        );
+        const exit = seriesExit(next);
         if (!exit) break;
         seen.add(id);
         members.set(id, depth++);
-        hasStage ||= part.role !== 'inline';
-        current = { kind: 'port', componentId: id, portId: exit[0] };
+        // Pass through series protection without re-layering an otherwise ordinary work line.
+        hasStage ||= part?.role === 'pressure-stage' || part?.role === 'flow-control';
+        current = exit;
       }
     }
   }
@@ -123,7 +157,7 @@ export function networkLayoutWorkStages(project: NetworkProject): WorkStages {
     if (new Set(claims.map((c) => c.actuator)).size < 2 || new Set(claims.map((c) => c.port)).size < 2) continue;
     const common = Object.entries(profiles.get(id)?.ports ?? {}).find(([, role]) => role === 'common')?.[0];
     if (!common) continue;
-    const feed = neighbors({ kind: 'port', componentId: id, portId: common }).filter((p) => !isTap(p));
+    const feed = mainPeers(neighbors({ kind: 'port', componentId: id, portId: common }));
     const control = feed.length === 1 ? feed[0] : undefined;
     if (!control) continue;
     const profile = profiles.get(control.componentId);

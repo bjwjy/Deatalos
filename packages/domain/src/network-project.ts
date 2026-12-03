@@ -63,6 +63,7 @@ function component(r: ContractReader, value: unknown, field: string): NetworkCom
     'parameters',
     'motorDisplacementCurve',
     'externalMotorControl',
+    'portOilVolumesM3',
     'pressureSwitchOutput',
     'valveActuation',
     'parameterRules',
@@ -93,6 +94,26 @@ function component(r: ContractReader, value: unknown, field: string): NetworkCom
     Object.entries(definition?.groups ?? {}).map(([group, list]) => [
       group,
       readSIParameters(r, groups[group], list, `${field}/parameters/${group}`),
+    ]),
+  );
+  const oilPorts = definition?.ports.filter((p) => p.domain === 'hydraulic').map((p) => p.id) ?? [];
+  if (
+    raw.portOilVolumesM3 !== undefined &&
+    (!oilPorts.length || ['tank', 'pressure-source', 'volume', 'cylinder'].includes(typeId))
+  )
+    r.fail('PARAMETER_INVALID', field + '/portOilVolumesM3', '此模型使用自身容腔、定压边界或信号接口。');
+  const portOilVolumes =
+    raw.portOilVolumesM3 === undefined
+      ? {}
+      : r.object(
+          raw.portOilVolumesM3,
+          field + '/portOilVolumesM3',
+          ['tank', 'pressure-source', 'volume', 'cylinder'].includes(typeId) ? [] : oilPorts,
+        );
+  const portOilVolumesM3 = Object.fromEntries(
+    Object.entries(portOilVolumes).map(([port, volume]) => [
+      port,
+      r.number(volume, field + '/portOilVolumesM3/' + port, 1e-8, 100),
     ]),
   );
   const legacy = parameters.legacy;
@@ -224,6 +245,7 @@ function component(r: ContractReader, value: unknown, field: string): NetworkCom
       ? {}
       : { controller: readNetworkSequence(r, raw.controller, field + '/controller') }),
     parameters,
+    ...(Object.keys(portOilVolumesM3).length ? { portOilVolumesM3 } : {}),
     ...(motorDisplacementCurve ? { motorDisplacementCurve } : {}),
     ...(externalMotorControl ? { externalMotorControl } : {}),
     ...(pressureSwitchOutput ? { pressureSwitchOutput } : {}),
@@ -440,7 +462,7 @@ export function parseNetworkProject(input: unknown): Result<NetworkProject> {
     'initialConditions',
   ]);
   const components = r
-    .array(d.components, '/design/components', limits.components)
+    .array(d.components, '/design/components', limits.networkComponents)
     .map((c, i) => component(r, c, `/design/components/${i}`));
   const curveTargets = new Set(
     components.filter((c) => c.motorDisplacementCurve?.enabled || c.externalMotorControl).map((c) => c.id),
@@ -461,7 +483,7 @@ export function parseNetworkProject(input: unknown): Result<NetworkProject> {
     components.flatMap((c) => (c.controllerColor === undefined ? [] : [String(c.controllerColor)])),
     '/design/components/controllerColor',
   );
-  const nodes = r.array(d.nodes, '/design/nodes', 60).map((n, i) => {
+  const nodes = r.array(d.nodes, '/design/nodes', limits.networkJunctions).map((n, i) => {
     const f = `/design/nodes/${i}`,
       v = r.object(n, f, ['id', 'kind', 'label']);
     r.constant(v.kind, 'ideal-hydraulic', `${f}/kind`);
@@ -487,56 +509,56 @@ export function parseNetworkProject(input: unknown): Result<NetworkProject> {
       );
     return port?.domain === 'signal' ? port : undefined;
   }
-  const connections: NetworkConnection[] = r
-    .array(d.connections, '/design/connections', limits.connections)
-    .map((c, i) => {
-      const f = `/design/connections/${i}`,
-        head = r.object(c, f, ['id', 'kind', 'from', 'to', 'model', 'parameters']);
-      const base = {
-        id: r.id(head.id, `${f}/id`),
-        from: readNetworkEndpoint(r, head.from, `${f}/from`, components, nodes),
-        to: readNetworkEndpoint(r, head.to, `${f}/to`, components, nodes),
-      };
-      const a = endpointKey(base.from),
-        b = endpointKey(base.to),
-        pair = [a, b].sort().join('|');
-      if (a === b) r.fail('ENDPOINT_INVALID', f, '不能连接同一端点。');
-      const output = signalPort(base.from),
-        input = signalPort(base.to);
-      if (head.kind === 'signal') {
-        r.object(c, f, ['id', 'kind', 'from', 'to']);
-        if (output?.direction !== 'output' || input?.direction !== 'input' || signalInputs.has(b))
-          r.fail('ENDPOINT_INVALID', f, '信号线须从 OUT 接到 U，且每个 U 只能有一个信号源。');
-        signalInputs.add(b);
-        return { ...base, kind: 'signal' };
-      }
-      if (output || input) r.fail('ENDPOINT_INVALID', f, '电压端口只能接信号线。');
-      if (head.kind === 'pipe') {
-        const model = readModel(r, head.model, `${f}/model`);
-        if (model.id !== physicalPipeModel.id || model.version !== physicalPipeModel.version)
-          r.fail('MODEL_UNSUPPORTED', `${f}/model`, '管路模型版本未注册。');
-        return {
-          ...base,
-          kind: 'pipe',
-          model,
-          parameters: readSIParameters(r, head.parameters, physicalPipeParameters, `${f}/parameters`),
-        };
-      }
+  const connections: NetworkConnection[] = r.array(d.connections, '/design/connections').map((c, i) => {
+    const f = `/design/connections/${i}`,
+      head = r.object(c, f, ['id', 'kind', 'from', 'to', 'model', 'parameters', 'oilStorage']);
+    const base = {
+      id: r.id(head.id, `${f}/id`),
+      from: readNetworkEndpoint(r, head.from, `${f}/from`, components, nodes),
+      to: readNetworkEndpoint(r, head.to, `${f}/to`, components, nodes),
+    };
+    const a = endpointKey(base.from),
+      b = endpointKey(base.to),
+      pair = [a, b].sort().join('|');
+    if (a === b) r.fail('ENDPOINT_INVALID', f, '不能连接同一端点。');
+    const output = signalPort(base.from),
+      input = signalPort(base.to);
+    if (head.kind === 'signal') {
       r.object(c, f, ['id', 'kind', 'from', 'to']);
-      r.constant(head.kind, 'ideal', `${f}/kind`);
-      if (idealPairs.has(pair)) r.fail('ENDPOINT_INVALID', f, '理想连接重复。');
-      idealPairs.add(pair);
+      if (output?.direction !== 'output' || input?.direction !== 'input' || signalInputs.has(b))
+        r.fail('ENDPOINT_INVALID', f, '信号线须从 OUT 接到 U，且每个 U 只能有一个信号源。');
+      signalInputs.add(b);
+      return { ...base, kind: 'signal' };
+    }
+    if (output || input) r.fail('ENDPOINT_INVALID', f, '电压端口只能接信号线。');
+    if (head.kind === 'pipe') {
+      if (head.oilStorage !== undefined) r.constant(head.oilStorage, 'geometry', `${f}/oilStorage`);
+      const model = readModel(r, head.model, `${f}/model`);
+      if (model.id !== physicalPipeModel.id || model.version !== physicalPipeModel.version)
+        r.fail('MODEL_UNSUPPORTED', `${f}/model`, '管路模型版本未注册。');
       return {
         ...base,
-        kind: 'ideal',
+        kind: 'pipe',
+        ...(head.oilStorage === 'geometry' ? { oilStorage: 'geometry' as const } : {}),
+        model,
+        parameters: readSIParameters(r, head.parameters, physicalPipeParameters, `${f}/parameters`),
       };
-    });
+    }
+    r.object(c, f, ['id', 'kind', 'from', 'to']);
+    r.constant(head.kind, 'ideal', `${f}/kind`);
+    if (idealPairs.has(pair)) r.fail('ENDPOINT_INVALID', f, '理想连接重复。');
+    idealPairs.add(pair);
+    return {
+      ...base,
+      kind: 'ideal',
+    };
+  });
   r.unique(
     connections.map((c) => c.id),
     '/design/connections',
   );
   const initialConditions = r
-    .array(d.initialConditions, '/design/initialConditions', limits.components)
+    .array(d.initialConditions, '/design/initialConditions', limits.networkComponents)
     .map((v, i) => initial(r, v, `/design/initialConditions/${i}`, components));
   exactNetworkReferences(
     r,
@@ -607,7 +629,7 @@ export function parseNetworkProject(input: unknown): Result<NetworkProject> {
         : {}),
     };
   };
-  const positions = r.array(l.components, '/layout/components', limits.components).map((v, i) => {
+  const positions = r.array(l.components, '/layout/components', limits.networkComponents).map((v, i) => {
     const p = location(v, `/layout/components/${i}`, 'componentId');
     return {
       componentId: p.id,
@@ -618,7 +640,7 @@ export function parseNetworkProject(input: unknown): Result<NetworkProject> {
       y: p.y,
     };
   });
-  const nodePositions = r.array(l.nodes, '/layout/nodes', 60).map((v, i) => {
+  const nodePositions = r.array(l.nodes, '/layout/nodes', limits.networkJunctions).map((v, i) => {
     const p = location(v, `/layout/nodes/${i}`, 'nodeId');
     return {
       nodeId: p.id,
@@ -626,7 +648,7 @@ export function parseNetworkProject(input: unknown): Result<NetworkProject> {
       y: p.y,
     };
   });
-  const routes: NetworkRoute[] = r.array(l.routes, '/layout/routes', limits.connections).map((v, i) => {
+  const routes: NetworkRoute[] = r.array(l.routes, '/layout/routes').map((v, i) => {
     const f = `/layout/routes/${i}`,
       p = r.object(v, f, ['connectionId', 'mode', 'points']);
     if (p.mode === 'manual') {

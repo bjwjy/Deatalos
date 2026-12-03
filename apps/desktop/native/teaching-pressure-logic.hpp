@@ -1,11 +1,13 @@
 #pragma once
 #include "ComponentEssentials.h"
+#include "teaching-implicit-node.hpp"
+#include "teaching-port-diagnostic.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
 
 // Quasistatic three-port valves. Port flows below are positive into the valve.
-class HydraulicTeachingPressureLogic : public hopsan::ComponentQ {
+class HydraulicTeachingPressureLogic : public teaching_network::AlgebraicQ {
     const bool pilotClose;
     std::array<hopsan::Port*,3> ports{};
     std::array<double*,3> p{}, q{}, c{}, z{};
@@ -75,7 +77,7 @@ public:
         }
         simulateOneTimestep();
     }
-    void simulateOneTimestep() {
+    void calculate() override {
         if (!(*area>0 && *coefficient>0 && *density>0 && *setting>=0 && *band>0)) {
             stopSimulation("Invalid pressure logic valve parameters"); return;
         }
@@ -86,13 +88,13 @@ public:
         }
         const double gain=*coefficient * *area * std::sqrt(2 / *density);
         const auto flow=pilotClose ? closeCheck(gain) : reduceOrRelieve(gain);
+        HydraulicPortFault fault;
         std::array<double,3> pressure{};
         for (int i=0; i<3; ++i) {
             pressure[i]=*c[i]-*z[i]*flow[i];
-            if (!std::isfinite(flow[i]) || !std::isfinite(pressure[i]) || pressure[i]< -1e-5) {
-                stopSimulation("Pressure logic valve outside non-cavitating domain"); return;
-            }
+            fault.observe(ports[i]->getName().c_str(), pressure[i], flow[i]);
         }
+        if (fault.stop(*this, isTrial())) return;
         for (int i=0; i<3; ++i) {
             *p[i]=pressure[i];
             *q[i]=-flow[i];

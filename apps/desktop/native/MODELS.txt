@@ -55,8 +55,8 @@ E1.2S08 / model set 0.6.0: HydraulicTeachingReducer, HydraulicTeachingSequence,
 HydraulicTeachingPilotCheckInternal (A/B/X) and HydraulicTeachingPilotCheck
 (A/B/X/Y). Finite quasistatic teaching constitutive models; actual A return
 pressure or external Y pressure enters the respective pilot force balance.
-An internal-drain pilot unable to sustain full opening is refused, not metered
-as a counterbalance valve. No inertia, cavitation, transient pilot displacement
+For an unseated internal-drain check, reverse flow is bounded by the full
+orifice and the actual A/B/X poppet force balance at intermediate lift. No inertia, cavitation, transient pilot displacement
 or vendor calibration. See docs/architecture/E1.2S08-压力控制与锁紧元件契约.md.
 
 E1.2S09 / model set 0.7.0 adds HydraulicTeachingCounterbalance (non-vented A/B/X,
@@ -71,8 +71,8 @@ liquid port H, ideal fixed-exponent polytropic gas, absolute precharge, explicit
 initial liquid inventory, finite linear inlet resistance, incompressible liquid.
 Conservative backward-Euler inventory balance and monotone scalar root couple
 the gas state to the actual Hopsan TLM boundary. Empty bladder contact prevents
-gas injection. Further compression below the declared minimum gas volume, or
-gas pressure above 20 MPa absolute, fails explicitly. Output E is compression
+gas injection. At minimum gas volume the separator stops accepting oil and can release
+when liquid pressure falls. Gas pressure above 20 MPa absolute still fails. Output E is compression
 work relative to the empty/precharged state, not gas internal energy or rated
 usable hydraulic energy. No heat-transfer state, real-gas correction, leakage,
 manufacturer calibration, arbitrary zero-volume-network support or safety rating.
@@ -100,8 +100,8 @@ equivalent oil storage in the Hopsan mapping. Swept volume follows the
 accepted coordinate increment. The cushioned models apply a position-
 dependent quadratic discharge loss to the working force on the outlet
 side. They permit filling without cushion loss. The end stops dissipate
-outward motion without rebound. Port and working pressures must stay in
-the declared pressure domain up to 70 MPa relative to the reference.
+outward motion without rebound. Finite port and cushion working pressures above 70 MPa relative to the reference
+are reported as warnings while integration continues.
 On supported pump-fed linear actuator nets, HydraulicTeachingOilStorage
 sums the declared fixed compliance. The net flow integrates signed liquid
 inventory. Negative inventory records the cavity at the zero-pressure floor
@@ -146,3 +146,61 @@ refill a moving chamber through the same two finite orifices.
 Reverse flow follows the same seated, force-balanced and full-lift limits
 as the single condensed pilot series. All native substeps check the
 non-cavitating domain at P, T, both work junctions and both load ports.
+
+HydraulicTeachingSuctionPump extends the stock Hopsan fixed displacement pump. A single pump connected to a tracked fixed suction volume limits net transport to the available liquid per substep. The same signed flow is applied to both power ports. This represents liquid supply at the inlet; it does not model gas transport or pump damage.
+
+Stored series lines (HydraulicTeachingPipeChain) keep each interior node's
+two physical half-volumes. A single implicit exchange solves all signed
+segment flows and nodal inventories. Prescribed endpoints keep their head.
+The available liquid and laminar-flow checks still apply per physical owner
+and per segment. Zero-storage trees ending in unloaded measuring ports carry
+zero flow. The instruments read the upstream pressure and cavity state.
+On supported two-port spool paths, storage-free linear meters, bidirectional
+openings and pipes share the spool through-flow and retain both pressure faces.
+Two symmetric orifices between prescribed heads and a storage-free junction
+share an analytical through-flow even below absolute-pressure resolution.
+A declared volume at a metering port stays on its side of the restriction.
+Where it shares the moving chamber, the connector flow includes the local
+volume accumulation. With physical inventories on both sides the same
+substep exchange solves R*q or K*q*abs(q), including a closed opening.
+A filter downstream of a dedicated stored spool-return pipe shares the pipe
+exchange solve when its outlet has a prescribed head. The accepted filter
+flow drains the actual end volume and supplies both filter port readbacks.
+A shutoff can share the return path with a loss-only pipe or discharge into
+a finite pipe end. A series return check retains its direction and cracking
+pressure. With both spool and check seated, the trapped face retains its
+last head within the seated pressure interval.
+
+For a tracked cylinder chamber, the accepted connector flows, piston travel
+and leakage update a single signed oil inventory. The same inventory supplies
+the piston pressure and the external hydraulic head. An ideal connection to
+standalone oil volumes shares their compliance and partitions the oil exchange
+by volume. A zero-flow pressure tap reads the pressure and low-pressure status
+of its physical terminal. When a valve is seated, only a connected moving
+chamber can change its swept volume at zero valve flow.
+
+A geometric working line with two eligible oil inventories uses the same
+implicit exchange at both ends. A symmetric filter at a fixed pressure and
+a linear fixed-head branch can be eliminated from that exchange using their
+actual pressure-flow laws. A junction with a finite suction allocation or an
+existing multi-branch pressure constraint keeps its own storage solver.
+
+Branched fixed-head resistance networks with geometrically stored pipe oil,
+shared spool returns, and supported spool/meter working junctions can solve
+one common pressure per node with the connected component flow laws in the
+same native step. Real oil uses V/bulk compliance; ideal nodes enforce zero
+net flow. Independent groups are solved separately. Constitutive trial calls
+restore valve state and outputs. A failed trial cannot advance oil inventory.
+Accepted pressures and flows retain pressure-floor, inventory, and pipe model
+domain checks. At a two-leg ideal junction joined to a tracked cavity through
+a positive linear resistance, a zero head can follow its physical far face
+when both faces are at zero pressure with zero flow in the accepted frame.
+
+A prescribed-head boundary separates independent pressure solves even when
+several branches share the tank. The priority-flow outlet and a spool inlet
+share a continuity equation, including V/bulk if a local oil volume is
+declared. The forward metering head and two-port spool pressure difference
+are evaluated directly when the network is near equal pressure.
+A stored line reports both actual endpoint inventory pressures at time zero.
+For an endpoint with a folded linear supply or drain, the characteristic
+predicts the first exchange without replacing that initial readback.

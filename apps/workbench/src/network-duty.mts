@@ -678,9 +678,7 @@ export function createNetworkDuty(hooks: DutyHooks, options: DutyFormOptions = d
         : physicalReturn
           ? '按接线识别回油树，回油基准取油箱压力。单泵双缸的物理供油干线与支管也可联算，相应手填供油压降为 0。回油树支持 ' +
             returnTreeLimits.cylinders +
-            ' 缸以内，工程总连线最多 ' +
-            returnTreeLimits.connections +
-            ' 条。'
+            ' 缸以内。'
           : '勾选各缸后，按各阀保存开口求分流。供油只填其余压降，回油背压填换向阀 T 侧等效压力。';
     refreshLossLabels(phase, active, divider || physicalReturn);
   }

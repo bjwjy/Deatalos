@@ -4,6 +4,7 @@ export interface TreeSearchPolicy {
   /** Explicit branch terminals may touch their own incident tracks. */
   readonly allowedContacts?: readonly Point[];
   readonly direction?: number;
+  readonly heuristicWeight?: 1 | 1.3;
   readonly bendCost?: number;
   readonly crossingCost?: number;
   readonly nearWeight?: number;
@@ -28,7 +29,8 @@ const overlap = (a: number, b: number, c: number, d: number) =>
 /** A* to an entire existing net, rather than to a preselected junction. Search
  * states include the arrival direction. The Manhattan distance to the union of
  * target segments is admissible; all length/bend/congestion costs are nonnegative.
- * Optimality applies only to this one attachment on the bounded visibility grid. */
+ * With unit weight, optimality applies only to this attachment on the bounded grid.
+ * The weighted refinement is a heuristic candidate with the same search budget. */
 export function shortestTreeAttachment(
   start: Point,
   tracks: readonly DrawingSegment[],
@@ -37,6 +39,7 @@ export function shortestTreeAttachment(
   {
     clear,
     direction = 0,
+    heuristicWeight = 1,
     bendCost = 24,
     crossingCost = 512,
     nearWeight = 2,
@@ -78,26 +81,44 @@ export function shortestTreeAttachment(
   if (size > maximumGrid) return { ok: false, reason: 'Tree visibility grid budget exceeded', size };
   const point = (id: number): Point => ({ x: required(xs[id % width]), y: required(ys[Math.floor(id / width)]) });
   const at = (p: Point) => ys.indexOf(p.y) * width + xs.indexOf(p.x);
+  // Keep contact queries local to the two grid lines through a point.
+  const verticalTracks = new Map<number, DrawingSegment[]>(),
+    horizontalTracks = new Map<number, DrawingSegment[]>();
+  for (const track of occupied) {
+    const vertical = track.from.x === track.to.x;
+    const index = vertical ? verticalTracks : horizontalTracks;
+    const axis = vertical ? track.from.x : track.from.y;
+    const entries = index.get(axis);
+    if (entries) entries.push(track);
+    else index.set(axis, [track]);
+  }
   const foreign = (p: Point) =>
-    !allowedContacts.some((q) => p.x === q.x && p.y === q.y) && occupied.some((line) => on(p, line));
+    !allowedContacts.some((q) => q.x === p.x && q.y === p.y) &&
+    (verticalTracks.get(p.x)?.some((line) => on(p, line)) || horizontalTracks.get(p.y)?.some((line) => on(p, line)));
   const goals = new Set<number>();
-  for (const line of tracks) {
-    const vertical = line.from.x === line.to.x;
-    const values = vertical ? ys : xs;
-    for (const v of values) {
-      const p = vertical ? { x: line.from.x, y: v } : { x: v, y: line.from.y };
-      if (on(p, line) && clear(p, p, obstacles) && !foreign(p)) goals.add(at(p));
+  for (const { from, to } of tracks) {
+    const vertical = from.x === to.x;
+    const startId = at(from);
+    const endId = vertical ? at(to) : at({ x: to.x, y: from.y });
+    const step = vertical ? width : 1;
+    for (let id = Math.min(startId, endId); id <= Math.max(startId, endId); id += step) {
+      if (goals.has(id)) continue;
+      const p = point(id);
+      if (clear(p, p, obstacles) && !foreign(p)) goals.add(id);
     }
   }
   if (!goals.size || !clear(start, start, obstacles)) return { ok: false, reason: 'Blocked tree or source' };
-  const heuristic = (p: Point) =>
-    Math.min(
-      ...tracks.map(({ from: a, to: b }) =>
+  const heuristic = (p: Point) => {
+    let nearest = Infinity;
+    for (const { from: a, to: b } of tracks) {
+      const estimate =
         a.x === b.x
           ? Math.abs(p.x - a.x) + Math.abs(p.y - clamp(p.y, a.y, b.y))
-          : Math.abs(p.y - a.y) + Math.abs(p.x - clamp(p.x, a.x, b.x)),
-      ),
-    );
+          : Math.abs(p.y - a.y) + Math.abs(p.x - clamp(p.x, a.x, b.x));
+      nearest = Math.min(nearest, estimate);
+    }
+    return nearest;
+  };
   const columns = new Map<number, readonly DrawingSegment[]>(),
     rows = new Map<number, readonly DrawingSegment[]>();
   function tracksAlong(vertical: boolean, axis: number): readonly DrawingSegment[] {
@@ -186,7 +207,7 @@ export function shortestTreeAttachment(
   };
   const initial = at(start) * 3 + direction;
   costs[initial] = 0;
-  push({ state: initial, cost: 0, f: heuristic(start) });
+  push({ state: initial, cost: 0, f: heuristicWeight * heuristic(start) });
   let expanded = 0;
   while (heap.length) {
     const visit = pop();
@@ -224,6 +245,10 @@ export function shortestTreeAttachment(
       }
       const d = side < 2 ? 1 : 2;
       const q = point(next);
+      const state = next * 3 + d;
+      const baseCost = visit.cost + distance(p, q) + (arrival && arrival !== d ? bendCost : 0);
+      // Congestion can only raise this bound for nonnegative pricing policies.
+      if (crossingCost >= 0 && nearWeight >= 0 && baseCost >= required(costs[state])) continue;
       if (arrival && arrival !== d) {
         if (!touchesForeign[id]) touchesForeign[id] = foreign(p) ? 2 : 1;
         if (touchesForeign[id] === 2) continue;
@@ -235,14 +260,13 @@ export function shortestTreeAttachment(
         edgePenalties[edge] = penalty;
       }
       if (penalty === Infinity) continue;
-      const cost = visit.cost + distance(p, q) + (arrival && arrival !== d ? bendCost : 0) + penalty;
-      const state = next * 3 + d;
+      const cost = baseCost + penalty;
       if (cost >= required(costs[state])) continue;
       costs[state] = cost;
       previous[state] = visit.state;
       let estimate = required(estimates[next]);
       if (Number.isNaN(estimate)) estimates[next] = estimate = heuristic(q);
-      push({ state, cost, f: cost + estimate });
+      push({ state, cost, f: cost + heuristicWeight * estimate });
     }
   }
   return { ok: false, reason: 'No route to existing same-net geometry', expanded, size };

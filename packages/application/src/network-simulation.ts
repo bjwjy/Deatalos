@@ -11,7 +11,6 @@ import {
   type NetworkSnapshot,
   type Result,
 } from '@hyd/domain';
-import { fixedPumpClosureGuard } from '@hyd/engine';
 import { cylinderReading, type CylinderCondition, type CylinderStop } from './network-cylinder-query.js';
 import { FixedClock, simulationConfig } from './simulation.js';
 import {
@@ -75,7 +74,6 @@ const replayControlLimit = 16384;
 
 /** F05 fixed-clock policy with asynchronous kernel steps; no kinematic integration here. */
 export class NetworkSimulation {
-  readonly #closureGuard: ReturnType<typeof fixedPumpClosureGuard>;
   #flowTargets = new Map<string, number>();
   #sequence: NetworkControllerFleet | null = null;
   #document: NetworkProject;
@@ -95,6 +93,7 @@ export class NetworkSimulation {
   #history: History[] = [];
   #samplesDropped = 0;
   #diagnostics: readonly Diagnostic[] = [];
+  #recentOverpressure: Diagnostic | undefined;
   #controlLog: NetworkControlLog = { events: [], dropped: 0 };
   #replayRequests: ReplaySpan[] | null = [];
   #replayControlCount = 0;
@@ -196,7 +195,6 @@ export class NetworkSimulation {
   ) {
     this.#document = document;
     this.#port = port;
-    this.#closureGuard = fixedPumpClosureGuard(document);
     this.#recordCapacity = networkRecordCapacity(document);
     const config = simulationConfig(0.01);
     if (!config.ok) throw new Error('Fixed F05 configuration rejected');
@@ -236,6 +234,10 @@ export class NetworkSimulation {
   }
   snapshot(includeRecords = true) {
     const point = this.#point;
+    const diagnostics =
+      this.#recentOverpressure && point && !this.#diagnostics.some((d) => d.code === 'OVERPRESSURE_WARNING')
+        ? [...this.#diagnostics, this.#recentOverpressure]
+        : this.#diagnostics;
     // All point/document members are already immutable. Status reads omit the recorded frames.
     return Object.freeze({
       sequence: this.#sequence?.view() ?? null,
@@ -268,9 +270,9 @@ export class NetworkSimulation {
       record: this.#record(),
       diagnostics:
         this.#lowPressureStart === null
-          ? this.#diagnostics
+          ? diagnostics
           : [
-              ...this.#diagnostics,
+              ...diagnostics,
               {
                 code: 'AUTO_LOW_PRESSURE_ACTIVE',
                 field: '/simulation',
@@ -480,13 +482,7 @@ export class NetworkSimulation {
     if (!commands.length) return { ok: true, value: true };
     const fleet = this.#sequence;
     const result = await this.#operate('control', commands);
-    if (!result.ok) {
-      if (result.diagnostics.some((d) => d.code === 'PRESSURE_CONTROL_BLOCKED')) {
-        this.pause();
-        this.#diagnostics = result.diagnostics;
-      }
-      return result;
-    }
+    if (!result.ok) return result;
     if (fleet === this.#sequence && fleet && ['running', 'paused'].includes(fleet.status))
       fleet.acknowledge(result.value);
     return { ok: true, value: true };
@@ -723,15 +719,6 @@ export class NetworkSimulation {
       this.#cursor,
     );
     if (!request.ok) return request;
-    const guard = this.#closureGuard;
-    if (
-      kind === 'control' &&
-      guard &&
-      request.value.next.controls.some(
-        (c) => c.kind === 'opening-area' && c.componentId === guard.loadId && c.areaM2 === 0,
-      )
-    )
-      return { ok: false, diagnostics: [guard.diagnostic] };
     if (kind !== 'advance' && kind !== 'snapshot') this.#capture = null;
     this.#busy = true;
     const generation = this.#generation;
@@ -742,6 +729,10 @@ export class NetworkSimulation {
         const fresh = await this.#lowPressurePolicy.open(false);
         if (fresh.ok) {
           await this.#port.close();
+          if (generation !== this.#generation) {
+            await fresh.value.close();
+            return fail('RESPONSE_STALE', '运行已取消。');
+          }
           this.#port = fresh.value;
           this.#lowPressureStart = null;
           response = await this.#port.execute({
@@ -757,26 +748,26 @@ export class NetworkSimulation {
         !response.ok &&
         'lowPressureOnly' in response &&
         response.lowPressureOnly === true &&
-        kind === 'advance' &&
+        (kind === 'initialize' || kind === 'reset' || (kind === 'advance' && this.#last && this.#replayRequests)) &&
         !this.lowPressureActive &&
-        this.#lowPressurePolicy &&
-        this.#replayRequests &&
-        this.#last
+        this.#lowPressurePolicy
       ) {
         const resumed = await continueAtLowPressure(
           this.#lowPressurePolicy,
           this.document,
-          replayRequests(this.#replayRequests),
-          [...this.#samples, this.#last],
-          command,
+          kind === 'advance' ? replayRequests(this.#replayRequests ?? []) : [],
+          kind === 'advance' && this.#last ? [...this.#samples, this.#last] : [],
+          kind === 'reset'
+            ? { ...command, kind: 'initialize', clock: { advanceIntervalS: 0.01, nativeStepS: this.nativeStepS } }
+            : command,
           () => generation === this.#generation,
         ).catch(() => null);
-        if (resumed) await this.#port.close();
+        if (resumed?.ok) await this.#port.close();
         if (generation !== this.#generation) {
-          await resumed?.port.close();
+          if (resumed?.ok) await resumed.port.close();
           return fail('RESPONSE_STALE', '运行已取消。');
         }
-        if (resumed) {
+        if (resumed?.ok) {
           this.#port = resumed.port;
           this.#lowPressureStart = identity.tick;
           point = resumed.point;
@@ -785,6 +776,15 @@ export class NetworkSimulation {
             ok: false,
             diagnostics: [
               ...response.diagnostics,
+              ...(resumed && !resumed.ok
+                ? resumed.diagnostics.filter(
+                    (d) =>
+                      !response.diagnostics.some(
+                        (original) =>
+                          original.code === d.code && original.field === d.field && original.message === d.message,
+                      ),
+                  )
+                : []),
               diagnostic(
                 'LOW_PRESSURE_CONTINUATION_UNAVAILABLE',
                 '/simulation',
@@ -802,10 +802,21 @@ export class NetworkSimulation {
         this.#status = 'failed';
         this.#diagnostics = point.diagnostics;
         await this.#port.close();
-        return point;
+        // The recovery hint belongs to the kernel and must not cross the public IPC boundary.
+        return { ok: false, diagnostics: point.diagnostics };
       }
       // No cursor/control/tick transition is committed before native success AND identity validation.
       this.#cursor = request.value.next;
+      if (!this.#last || this.#last.identity.simulationSessionId !== point.value.identity.simulationSessionId)
+        this.#recentOverpressure = undefined;
+      const pressureWarning = point.value.diagnostics.find((d) => d.code === 'OVERPRESSURE_WARNING');
+      if (pressureWarning)
+        this.#recentOverpressure = {
+          ...pressureWarning,
+          severity: 'info',
+          code: 'OVERPRESSURE_RECORDED',
+          message: '最近超压记录：' + pressureWarning.message.replace('，仿真继续。', '。'),
+        };
       this.#point = point.value;
       this.#last = point.value;
       this.#status = 'ready';

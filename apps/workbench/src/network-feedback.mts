@@ -142,8 +142,13 @@ export function createNetworkFeedback(hooks: FeedbackHooks) {
     const operationGroups = groupDisplayDiagnostics(activeDiagnostics, (d) =>
       diagnosticObject(d, activeDiagnosticContext?.document ?? null),
     );
+    const overpressure =
+      current && !hooks.invalidated() && hooks.runtime()?.diagnostics.find((d) => d.code === 'OVERPRESSURE_WARNING');
+    const recentPressure =
+      current && !hooks.invalidated() && hooks.runtime()?.diagnostics.find((d) => d.code === 'OVERPRESSURE_RECORDED');
     const feedback =
       summary +
+      (overpressure ? ` 超压提示：${overpressure.message}` : recentPressure ? ` ${recentPressure.message}` : '') +
       (operationGroups.length ? ` 本次${activeDiagnosticContext?.source ?? '操作'}：${brief(operationGroups)}` : '');
     // Presentation follows the accepted current runtime; pending requests alone never mean running.
     const runtime = hooks.runtime();
@@ -170,7 +175,9 @@ export function createNetworkFeedback(hooks: FeedbackHooks) {
       hooks.error() || (current && hooks.runtime()?.status === 'failed')
         ? 'error'
         : current && hooks.runtime()?.status === 'ready' && !hooks.invalidated()
-          ? 'good'
+          ? overpressure
+            ? 'warning'
+            : 'good'
           : 'muted';
     if ($('runStatus').className !== statusClass) $('runStatus').className = statusClass;
     setText($('status'), feedback);

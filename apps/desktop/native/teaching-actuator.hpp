@@ -1,5 +1,6 @@
 #pragma once
 #include "ComponentEssentials.h"
+#include "teaching-port-diagnostic.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -17,6 +18,7 @@ class HydraulicTeachingActuator : public hopsan::ComponentQ {
     std::array<double*,2> sweep{}, cushionLength{}, cushionArea{};
     double *limit, *inertia, *damping, *load, *reference, *initialPosition, *initialRate;
     double *spring=nullptr, *preload=nullptr, *density=nullptr, *coefficient=nullptr;
+    std::array<double*,2> chamberPressure{};
     double *positionOut, *rateOut, *effortOut;
     double position=0, rate=0;
 
@@ -37,25 +39,18 @@ class HydraulicTeachingActuator : public hopsan::ComponentQ {
     }
     void publish(double sweptRate, double resistance) {
         std::array<double,2> acceptedPressure{}, inflow{};
+        HydraulicPortFault fault;
         double effort=0;
         for (int i=0; i<portCount; ++i) {
             inflow[i]=swept(i)*sweptRate;
             acceptedPressure[i]=*wave[i]-*impedance[i]*inflow[i];
             const double cushionDrop=inflow[i]<0 ? resistance*sweptRate*sweptRate/std::abs(swept(i)) : 0;
             const double workingPressure=acceptedPressure[i]+cushionDrop;
-            if (!std::isfinite(inflow[i]) || !std::isfinite(workingPressure) ||
-                acceptedPressure[i]<-1e-5 || workingPressure-*reference>70e6+1e-5) {
-                const double differential=workingPressure-*reference;
-                const char *cause=!std::isfinite(inflow[i]) || !std::isfinite(workingPressure) ? "nonfinite"
-                    : acceptedPressure[i]<-1e-5 ? "below_floor" : "above_limit";
-                std::ostringstream detail;
-                detail << "HYD_PRESSURE " << (i==0 ? "A" : "B") << ' ' << cause << ' '
-                       << std::setprecision(17) << acceptedPressure[i] << ' ' << differential;
-                stopSimulation(detail.str().c_str());
-                return;
-            }
+            if (mode==Mode::Cushioned) *chamberPressure[i]=workingPressure;
+            fault.observe(i==0 ? "A" : "B", acceptedPressure[i], inflow[i], workingPressure-*reference);
             effort+=swept(i)*(workingPressure-*reference);
         }
+        if (fault.stop(*this)) return;
         if (!std::isfinite(effort)) {
             stopSimulation("Invalid teaching actuator effort"); return;
         }
@@ -91,6 +86,8 @@ public:
             addInputVariable("preload","Return spring preload","N",200,&preload);
         }
         if (mode==Mode::Cushioned) {
+            addOutputVariable("chamberA","Cap chamber pressure including cushion loss","Pa",0,&chamberPressure[0]);
+            addOutputVariable("chamberB","Rod chamber pressure including cushion loss","Pa",0,&chamberPressure[1]);
             addInputVariable("lengthA","Retract-end cushion length","m",.015,&cushionLength[0]);
             addInputVariable("lengthB","Extend-end cushion length","m",.015,&cushionLength[1]);
             addInputVariable("areaA","Retract-end minimum opening","m^2",2e-6,&cushionArea[0]);

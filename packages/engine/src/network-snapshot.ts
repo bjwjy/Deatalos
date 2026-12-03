@@ -23,7 +23,7 @@ import { endpointKey, failure, portKey } from './network-graph.js';
 import { nativeComponentId, type MappingPlan, type NativePort } from './hopsan-map.js';
 import { readKey } from './kernel-values.js';
 import { nativeId } from './hopsan-components.js';
-import { networkPortPressureLimitPa } from './hopsan-types.js';
+import { networkPressureWarningPa } from './hopsan-types.js';
 
 /** Batch preparation only. The research shell writes all signals before advance;
  * any native failure quarantines/discards that run, not partial successful ack. */
@@ -102,7 +102,24 @@ export function mappedSnapshot(
   const known = (value: number): NetworkReading['value'] => ({ kind: 'known', value });
   const unknown = (reason: string): NetworkReading['value'] => ({ kind: 'unknown', reason });
   const domainErrors: Diagnostic[] = [];
-  let lowPressureOnly = true;
+  const chamberPressures = new Map<string, number>();
+  const checkPressure =
+    plan.modelSetVersion !== '0.1.0' ||
+    !!plan.options.monitorLowPressure ||
+    !!plan.options.lowPressureModel ||
+    plan.graph.project.design.components.some((c) => c.portOilVolumesM3) ||
+    plan.graph.hydraulicConnections.some((e) => e.kind === 'pipe' && e.oilStorage);
+  let highest: { key: string; value: number; time: number; chamber: boolean } | undefined;
+  const observePressure = (key: string, ref: NativePort, variable: string, chamber: boolean) => {
+    const measured = read(ref, variable);
+    if (measured === undefined) return;
+    const peak = read(ref, variable + '/peak');
+    const pressure = Math.max(measured, peak ?? measured) - plan.pressureOffsetPa;
+    if (pressure > networkPressureWarningPa && (!highest || pressure > highest.value)) {
+      const time = peak !== undefined && peak >= measured ? read(ref, variable + '/peakTime') : undefined;
+      highest = { key, value: pressure, time: time ?? expected.timeS, chamber };
+    }
+  };
   const cavityDiagnostics = new Map<string, Diagnostic>();
   const cavityVolumes = new Map<string, number>();
   for (const p of plan.ports) {
@@ -126,16 +143,28 @@ export function mappedSnapshot(
       const value = read(v.ref, 'Flow');
       return value === undefined ? undefined : v.sign * value;
     });
+    if (p.pipeAccumulation) {
+      const rate = read(p.pipeAccumulation.ref, 'Value');
+      flows.push(rate === undefined ? undefined : p.pipeAccumulation.sign * rate);
+    }
     if (!pressures.length || pressures.some((v) => v === undefined) || flows.some((v) => v === undefined))
       return failure('NATIVE_RESULT_INCOMPLETE', '/nativeFrame/values', '缺少端口的真实读数；未返回成功快照。');
     const ps = pressures.filter((v): v is number => v !== undefined),
       qs = flows.filter((v): v is number => v !== undefined);
-    if (plan.modelSetVersion !== '0.1.0' || plan.options.lowPressureModel) {
-      const outside = ps.find(
-        (v) => v < 0 || (v === 0 && !p.cavity) || v - plan.pressureOffsetPa > networkPortPressureLimitPa,
-      );
+    for (const ref of p.pressure) observePressure(p.key, ref, 'Pressure', false);
+    if (p.chamberPressure) {
+      const chamber = read(p.chamberPressure, 'Value');
+      if (chamber === undefined)
+        return failure('NATIVE_RESULT_INCOMPLETE', '/nativeFrame/values', '缺少缓冲腔工作压力。');
+      chamberPressures.set(p.key, chamber - plan.pressureOffsetPa);
+      observePressure(p.key, p.chamberPressure, 'Value', true);
+    }
+    if (checkPressure) {
+      const anchoredAtFloor = p.zeroFlowReference && read(p.zeroFlowReference, 'Pressure') === 0 &&
+        read(p.zeroFlowReference, 'Flow') === 0;
+      const closedAtFloor = (p.balancedStub || anchoredAtFloor) && p.pressure.every(ref => read(ref, 'Flow') === 0);
+      const outside = ps.find((v) => v < 0 || (v === 0 && !p.cavity && !p.prescribedFloor && !closedAtFloor));
       if (outside !== undefined) {
-        if (ps.some((v) => v - plan.pressureOffsetPa > networkPortPressureLimitPa)) lowPressureOnly = false;
         const terminal = plan.graph.nets.flatMap((net) => net.terminals).find((t) => t.key === p.key);
         const component = plan.graph.project.design.components.find((c) => c.id === terminal?.ownerId);
         const field =
@@ -150,17 +179,13 @@ export function mappedSnapshot(
           reference.kind === 'gauge'
             ? `表压，显式绝压参考${plan.pressureOffsetPa} Pa`
             : '内核数值压力，未声明物理绝压参考';
-        const branch =
-          outside <= 0 ? '原生压力≤0，超出非气蚀教学支持域' : '工程压力>70000000 Pa（70 MPa），超出压力上限';
+        const branch = '原生压力≤0，超出非气蚀教学支持域';
         domainErrors.push({
           code: 'MODEL_DOMAIN_EXCEEDED',
           field,
           severity: 'error' as const,
           message: `${object}：${branch}。原生压力=${outside} Pa，工程压力=${outside - plan.pressureOffsetPa} Pa；基准：${basis}。拒绝帧t=${Number(input.nativeTimeS.toPrecision(12))} s，控制序号${expected.controlSequence}；此帧不是有效结果。`,
-          suggestion:
-            outside <= 0
-              ? '核对压力基准及实际补油路径；马达惯性遇封闭中位或换向可能使吸油口供油不足。按真实回路配置补油，或使用支持该工况的模型后明确重新初始化；不会自动添加元件、改步长或续跑。'
-              : '核对实际负载、限压与卸荷路径；修改工程副本后明确重新初始化，不截压力、不放宽70MPa保护。',
+          suggestion: '核对该油口的压力基准、负载方向和补油路径。开启低压续算后，可跟踪缺油与回填。',
         });
       }
     }
@@ -173,8 +198,7 @@ export function mappedSnapshot(
       flow: p.unknownFlow ? unknown(p.unknownFlow) : known(qs.reduce((s, q) => s + q, 0)),
     });
   }
-  if (domainErrors.length)
-    return { ok: false, diagnostics: domainErrors, ...(lowPressureOnly ? { lowPressureOnly: true } : {}) };
+  if (domainErrors.length) return { ok: false, diagnostics: domainErrors, lowPressureOnly: true };
   const project = plan.graph.project,
     readings: NetworkReading[] = [],
     states: NetworkState[] = [];
@@ -192,6 +216,28 @@ export function mappedSnapshot(
     });
   }
   const supplyDiagnostics: Diagnostic[] = [];
+  const advisory = plan.closureAdvisory;
+  if (
+    advisory &&
+    controls.value.some((c) => c.kind === 'opening-area' && c.componentId === advisory.loadId && c.areaM2 === 0)
+  )
+    supplyDiagnostics.push(advisory.diagnostic);
+  if (highest) {
+    const key = highest.key;
+    const terminal = plan.graph.nets.flatMap((net) => net.terminals).find((t) => t.key === key);
+    const component = plan.graph.project.design.components.find((c) => c.id === terminal?.ownerId);
+    const object = component?.label || terminal?.ownerId || highest.key;
+    const port = terminal?.portId ?? '';
+    supplyDiagnostics.push({
+      code: 'OVERPRESSURE_WARNING',
+      severity: 'warning',
+      field: terminal
+        ? `/design/${terminal.kind === 'component' ? 'components' : 'connections'}/${terminal.ownerId}/${port}`
+        : '/nativeFrame',
+      message: `${object} ${port} 口${highest.chamber ? '缓冲腔工作压力' : '工程压力'}在 ${Number(highest.time.toPrecision(9))} s 达到 ${Number((highest.value / 1e6).toPrecision(8))} MPa，超过 70 MPa，仿真继续。`,
+      suggestion: '可查看压力曲线，并核对负载和泄压通路。',
+    });
+  }
   for (const motor of plan.motors) {
     const external = motor.externalDisplacement;
     if (external) {
@@ -288,6 +334,8 @@ export function mappedSnapshot(
         suggestion: '补油流量与当前结果同源；模型含有限开口补油源，不代表已经模拟或验证气穴与复压过程。',
       });
   }
+  const shares = new Map(plan.ports.map((p) => [p.key, p.cavityShare ?? 1]));
+  const integratedOwners = new Set(plan.integratedPorts.map((p) => portKey(p.componentId, p.portId)));
   const cavityPorts = new Map(
     plan.ports.flatMap((p) => (p.cavity ? [[p.key, readKey(p.cavity, 'Value')] as const] : [])),
   );
@@ -314,15 +362,38 @@ export function mappedSnapshot(
         { location, quantity: 'pressure', unit: 'Pa', value: value.pressure },
         { location, quantity: 'flow', unit: 'm³/s', value: value.flow },
       );
-      if (isNetworkActuatorType(c.typeId)) {
-        const storage = cavityPorts.get(portKey(c.id, p.id));
-        const volume = storage === undefined ? undefined : cavityVolumes.get(storage);
-        if (volume !== undefined)
-          readings.push({ location, quantity: 'cavity-volume', unit: 'm³', value: known(volume) });
+      const key = portKey(c.id, p.id);
+      const chamber = chamberPressures.get(key);
+      if (chamber !== undefined)
+        readings.push({ location, quantity: 'chamber-pressure', unit: 'Pa', value: known(chamber) });
+      const storage = cavityPorts.get(key);
+      const volume = storage === undefined ? undefined : cavityVolumes.get(storage);
+      if (volume !== undefined) {
+        const owner = isNetworkActuatorType(c.typeId) || c.typeId === 'volume' || integratedOwners.has(key);
+        if (owner || plan.options.lowPressureModel)
+          readings.push({
+            location,
+            quantity: owner ? 'cavity-volume' : 'connected-cavity-volume',
+            unit: 'm³',
+            value: known(volume * (shares.get(key) ?? 1)),
+          });
       }
     }
     const state = mapNetworkState(c, { plan, read, states, readings });
     if (!state.ok) return state;
+    if (c.typeId === 'accumulator') {
+      const gas = c.parameters.gas!;
+      const oil = read({ component: nativeComponentId(c.id), port: 'Vo' }, 'Value');
+      if (oil === gas.totalVolumeM3! * (1 - gas.minimumGasFraction!)) supplyDiagnostics.push({
+        code: 'ACCUMULATOR_FULL', severity: 'info', field: '/design/components/' + c.id + '/H',
+        message: c.label + ' 已到充油限位，油路降压后可自动排油。', suggestion: '可查看油口压力、流量和气体容积曲线。',
+      });
+    }
+    if (c.typeId === 'pump' && read({ component: nativeComponentId(c.id), port: 'limited' }, 'Value') === 1)
+      supplyDiagnostics.push({
+        code: 'PUMP_SUCTION_LIMITED', severity: 'warning', field: '/design/components/' + c.id + '/S',
+        message: c.label + ' 的 S 口供油不足，实际泵送流量已受可用油量限制。', suggestion: '核对吸油通路，并查看泵芯流量与吸油腔缺油量。',
+      });
   }
   for (const net of plan.graph.nets) {
     const ps = net.terminals.map((p) => portValues.get(p.key)?.pressure);
@@ -363,8 +434,27 @@ export function mappedSnapshot(
     const tapFlow = tap ? portValues.get(endpointKey(tap))?.flow : undefined;
     if (edge.kind === 'pipe') {
       const ref = { component: 'pipe_' + [...edge.id].map((c) => c.charCodeAt(0).toString(16)).join(''), port: 'P1' };
-      const native = read(ref, 'Flow');
+      // On a storage-free pipe the A-terminal inflow is the through flow,
+      // including condensed spool branches and blocked pilot leads.
+      const end = plan.ports.find(p => p.key === 'e:'+edge.id+':A');
+      const useFaceFlow = edge.oilStorage !== 'geometry' && end?.flow.length === 1;
+      const measured = useFaceFlow ? portValues.get(end.key)?.flow : undefined;
+      const native = measured?.kind==='known' ? -measured.value : read(ref, 'Flow');
       if (native === undefined) return failure('NATIVE_RESULT_INCOMPLETE', '/readings', '缺少物理管路流量。');
+      if (edge.oilStorage && plan.options.lowPressureModel) {
+        let deficit = 0;
+        for (const end of ['A', 'B']) {
+          const key = `e:${edge.id}:${end}`;
+          const storage = cavityPorts.get(key);
+          if (storage) deficit += (cavityVolumes.get(storage) ?? 0) * (shares.get(key) ?? 1);
+        }
+        readings.push({
+          location: { kind: 'connection', connectionId: edge.id },
+          quantity: 'cavity-volume',
+          unit: 'm³',
+          value: known(deficit),
+        });
+      }
       const diameter = edge.parameters.internalDiameterM;
       if (diameter === undefined) throw new Error('Pipe diameter missing');
       const re = (4 * Math.abs(native)) / (Math.PI * diameter * project.design.fluid.kinematicViscosityM2PerS);

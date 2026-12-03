@@ -5,6 +5,7 @@ import {
   parseDrawingSettings,
   parseNetworkArtifact,
   networkDrawingRoutes,
+  networkArrangementLabelOffsets,
   type NetworkArtifact,
   type DrawingTemplate,
 } from '@hyd/application';
@@ -278,11 +279,12 @@ export function drawingSheet(
   for (const { point } of shared.junctions)
     elements.push(`<circle cx="${point.x}" cy="${point.y}" r="4" fill="black"/>`);
   const controls = initialNetworkControls(parsedProject.value);
+  const nameOffsets = networkArrangementLabelOffsets(parsedProject.value);
   for (const c of parsedProject.value.design.components) {
     const p = parsedProject.value.layout.components.find((v) => v.componentId === c.id);
     if (!p) return { ok: false, diagnostics: [diagnostic('DRAWING_LAYOUT_INVALID', '/drawing', '元件缺少布局。')] };
     elements.push(
-      `<g transform="translate(${p.x} ${p.y})">${networkSymbol(c, [], controls, { labels: settings.labels === 'all', details: false }, p.rotation, networkDrawingScale(c, p), p.mirrored)}</g>`,
+      `<g transform="translate(${p.x} ${p.y})">${networkSymbol(c, [], controls, { labels: settings.labels === 'all', details: false, nameOffsetX: nameOffsets.get(c.id) ?? 0 }, p.rotation, networkDrawingScale(c, p), p.mirrored)}</g>`,
     );
   }
   for (const node of parsedProject.value.layout.nodes)

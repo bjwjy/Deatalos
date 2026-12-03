@@ -116,7 +116,14 @@ function visibleLines(
   }
   return lines;
 }
-/** The verified C-assembly-v1 coefficients, whole-value tiers (not marginal excess).
+// Interpolate the whole-line multiplier only inside the transition window.
+function tierWeight(value: number, low: number, high: number, from: number, to: number): number {
+  if (value <= low) return from;
+  if (value >= high) return to;
+  return from + ((value - low) / (high - low)) * (to - from);
+}
+
+/** The length multipliers transition continuously around the original 75/400 and 200 thresholds.
  * Foreign overlap/contact invalidates a candidate; true crossings are counted once. */
 export function scoreHydraulicTree(
   drawing: HydraulicTreeDrawing,
@@ -202,9 +209,12 @@ export function scoreHydraulicTree(
     positionDistance += gap * (gap <= 40 ? 0.25 : gap <= 120 ? 1 : 3);
   }
   const count = project.design.components.filter((c) => c.typeId !== 'controller').length;
-  const effective = lines.reduce((sum, l) => sum + l.length * (l.length <= 75 ? 0.5 : l.length <= 400 ? 1 : 4), 0);
+  const effective = lines.reduce((sum, line) => {
+    const weight = line.length < 85 ? tierWeight(line.length, 65, 85, 0.5, 1) : tierWeight(line.length, 360, 440, 1, 4);
+    return sum + line.length * weight;
+  }, 0);
   const average = count ? effective / count : 0,
-    pricedAverage = average * (average <= 200 ? 0.25 : 1);
+    pricedAverage = average * tierWeight(average, 180, 220, 0.25, 1);
   const length = lines.reduce((sum, l) => sum + l.length, 0),
     bends = lines.reduce((sum, l) => sum + l.bends, 0);
   const lengthCost = 16 * (pricedAverage / 100) ** 2;

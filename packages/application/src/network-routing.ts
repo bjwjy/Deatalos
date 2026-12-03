@@ -9,6 +9,8 @@ import {
 } from '@hyd/domain';
 import { networkLayoutBuses, type NetworkDrawingBus } from './network-layout-buses.js';
 import { readTreeRoutes } from './network-routing-cache.js';
+import { axisCandidates, drawingSegmentClear, indexDrawingObstacles } from './network-routing-axis-index.js';
+export { drawingSegmentClear } from './network-routing-axis-index.js';
 import type { TreeGeometry } from './network-tree-geometry.js';
 
 export interface DrawingPoint {
@@ -102,18 +104,6 @@ function compact(points: readonly DrawingPoint[], mode: 'avoid' | 'manual' = 'av
   return out;
 }
 const inside = (p: DrawingPoint, r: DrawingObstacle) => p.x > r.left && p.x < r.right && p.y > r.top && p.y < r.bottom;
-export function drawingSegmentClear(
-  a: DrawingPoint,
-  b: DrawingPoint,
-  obstacles: readonly Omit<DrawingObstacle, 'id'>[],
-): boolean {
-  if (a.x !== b.x && a.y !== b.y) return false;
-  return !obstacles.some((r) =>
-    a.x === b.x
-      ? a.x > r.left && a.x < r.right && Math.max(a.y, b.y) > r.top && Math.min(a.y, b.y) < r.bottom
-      : a.y > r.top && a.y < r.bottom && Math.max(a.x, b.x) > r.left && Math.min(a.x, b.x) < r.right,
-  );
-}
 /** Bounded Manhattan visibility grid. Deterministic A*, length plus bend cost; no global optimum promise. */
 export function orthogonalDrawingPath(
   a: DrawingPoint,
@@ -187,24 +177,32 @@ export function orthogonalDrawingPath(
     }
     return first;
   };
-  const costs = new Map<number, number>([[start * 3, 0]]),
-    previous = new Map<number, number>();
+  const clearEdge = indexDrawingObstacles(obstacles);
+  // Adjacent grid points share one coordinate. Only tracks spanning that
+  // coordinate can contribute to the exact overlap or crossing penalty.
+  const tracksAlong = axisCandidates(occupied, ({ from, to }, vertical, axis) => {
+    const low = vertical ? from.x : from.y;
+    const high = vertical ? to.x : to.y;
+    return axis >= Math.min(low, high) && axis <= Math.max(low, high);
+  });
+  const size = width * ys.length;
+  const costs = new Float64Array(size * 3).fill(Infinity);
+  const previous = new Int32Array(size * 3).fill(-1);
+  // Opposite traversals share an obstacle/congestion cost; only turns depend on arrival direction.
+  const penalties = new Float64Array(size * 2).fill(NaN);
+  costs[start * 3] = 0;
   push({ state: start * 3, cost: 0, score: Math.abs(a.x - b.x) + Math.abs(a.y - b.y) });
   let expanded = 0;
   while (heap.length) {
     const v = pop()!;
-    if (v.cost !== costs.get(v.state)) continue;
+    if (v.cost !== costs[v.state]) continue;
     if (++expanded > 72000) return failed('避障搜索预算已用尽，请缩小范围或增加间距。');
     const id = Math.floor(v.state / 3),
       direction = v.state % 3,
       p = point(id);
     if (id === end) {
       const path: DrawingPoint[] = [];
-      let s: number | undefined = v.state;
-      while (s !== undefined) {
-        path.push(point(Math.floor(s / 3)));
-        s = previous.get(s);
-      }
+      for (let s = v.state; s !== -1; s = previous[s]!) path.push(point(Math.floor(s / 3)));
       return { ok: true, value: compact(path.reverse()) };
     }
     const x = id % width,
@@ -217,17 +215,20 @@ export function orthogonalDrawingPath(
     ]) {
       if (next === undefined || d === undefined || next < 0) continue;
       const q = point(next);
-      if (!drawingSegmentClear(p, q, obstacles)) continue;
-      const cost =
-          v.cost +
-          Math.abs(p.x - q.x) +
-          Math.abs(p.y - q.y) +
-          (direction && direction !== d ? 24 : 0) +
-          congestion(p, q, occupied),
-        state = next * 3 + d;
-      if (cost >= (costs.get(state) ?? Infinity)) continue;
-      costs.set(state, cost);
-      previous.set(state, v.state);
+      const state = next * 3 + d;
+      const known = costs[state]!;
+      const baseCost = v.cost + Math.abs(p.x - q.x) + Math.abs(p.y - q.y) + (direction && direction !== d ? 24 : 0);
+      if (baseCost >= known) continue;
+      const edge = Math.min(id, next) * 2 + d - 1;
+      let penalty = penalties[edge]!;
+      if (Number.isNaN(penalty)) {
+        penalty = clearEdge(p, q) ? congestion(p, q, tracksAlong(d === 2, d === 2 ? p.x : p.y)) : Infinity;
+        penalties[edge] = penalty;
+      }
+      const cost = baseCost + penalty;
+      if (cost >= known) continue;
+      costs[state] = cost;
+      previous[state] = v.state;
       push({ state, cost, score: cost + Math.abs(q.x - b.x) + Math.abs(q.y - b.y) });
     }
   }
@@ -299,6 +300,9 @@ export function followManualRouteEndpoints(
   const points = moved.length ? moved : [anchors[0]!];
   return { ...route, points };
 }
+export function drawingNodeObstacle(p: NetworkProject['layout']['nodes'][number]): DrawingObstacle {
+  return { id: 'node:' + p.nodeId, left: p.x - 12, right: p.x + 12, top: p.y - 12, bottom: p.y + 12 };
+}
 /** Auto avoidance is derived from the saved mode/current layout, shared by canvas and SVG.
  * Only endpoint owners may be crossed on the registered outward port stub. Manual anchors stay exact. */
 function routeConnection(
@@ -321,7 +325,7 @@ function routeConnection(
   const obstacles = networkDrawingObstacles(project);
   for (const p of project.layout.nodes) {
     if ([edge.from, edge.to].some((e) => e.kind === 'node' && e.nodeId === p.nodeId)) continue;
-    obstacles.push({ id: 'node:' + p.nodeId, left: p.x - 12, right: p.x + 12, top: p.y - 12, bottom: p.y + 12 });
+    obstacles.push(drawingNodeObstacle(p));
   }
   function stub(e: NetworkEndpoint, p: DrawingPoint): DrawingPoint {
     if (e.kind === 'node') return p;
@@ -379,6 +383,16 @@ export function networkDrawingRoutes(project: NetworkProject): ReadonlyMap<strin
     return new Map([...saved].map(([id, points]) => [id, { ok: true as const, value: points }]));
   const result = new Map<string, Result<readonly DrawingPoint[]>>(),
     occupied: (DrawingSegment & { readonly connectionId: string })[] = [];
+  // A paste can retain later edges in the routing order. Reserve their channels
+  // before searching for any missing path, including paths for new connections.
+  function occupy(id: string, points: readonly DrawingPoint[]) {
+    for (let i = 1; i < points.length; i++) occupied.push({ from: points[i - 1]!, to: points[i]!, connectionId: id });
+  }
+  if (saved)
+    for (const [id, points] of saved) {
+      result.set(id, { ok: true, value: points });
+      occupy(id, points);
+    }
   const buses = networkLayoutBuses(project);
   const length = (id: string) => {
     const e = project.design.connections.find((e) => e.id === id);
@@ -388,26 +402,20 @@ export function networkDrawingRoutes(project: NetworkProject): ReadonlyMap<strin
     return a && b ? Math.abs(a.x - b.x) + Math.abs(a.y - b.y) : Infinity;
   };
   const mode = (id: string) => project.layout.routes.find((r) => r.connectionId === id)?.mode;
-  const ordered = [...project.design.connections].sort(
-    (a, b) =>
-      Number(mode(a.id) === 'avoid') - Number(mode(b.id) === 'avoid') ||
-      length(a.id) - length(b.id) ||
-      a.id.localeCompare(b.id, 'en'),
-  );
+  const ordered = project.design.connections
+    .filter((edge) => !result.has(edge.id))
+    .sort(
+      (a, b) =>
+        Number(mode(a.id) === 'avoid') - Number(mode(b.id) === 'avoid') ||
+        length(a.id) - length(b.id) ||
+        a.id.localeCompare(b.id, 'en'),
+    );
   for (const edge of ordered) {
     const bus = buses.find((bus) => bus.connectionIds.has(edge.id));
     const tracks = bus ? occupied.filter((segment) => !bus.connectionIds.has(segment.connectionId)) : occupied;
-    const cached = saved?.get(edge.id);
-    const route: Result<readonly DrawingPoint[]> = cached
-      ? { ok: true, value: cached }
-      : routeConnection(project, edge.id, undefined, tracks, buses);
+    const route = routeConnection(project, edge.id, undefined, tracks, buses);
     result.set(edge.id, route);
-    if (route.ok)
-      for (let i = 1; i < route.value.length; i++) {
-        const from = route.value[i - 1],
-          to = route.value[i];
-        if (from && to) occupied.push({ from, to, connectionId: edge.id });
-      }
+    if (route.ok) occupy(edge.id, route.value);
   }
   return result;
 }

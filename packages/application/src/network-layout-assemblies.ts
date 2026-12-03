@@ -24,15 +24,25 @@ const fail = (message: string): Result<never> => ({
   ok: false,
   diagnostics: [diagnostic('LAYOUT_UNSUPPORTED', '/layoutOperation', message)],
 });
-function annotationBox(c: NetworkComponent, p: NetworkPlacement) {
+export function networkComponentNameTextWidth(label: string): number {
+  return [...label].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 16 : 9), 0);
+}
+/** Side names use a near-edge SVG anchor and a fixed advance, with four units of horizontal padding. */
+export function offsetNameBox<T extends Box>(box: T, dx: number): T {
+  if (!dx) return box;
+  const advance = box.right - box.left - 8;
+  const shift = dx + (Math.sign(dx) * advance) / 2;
+  return { ...box, left: box.left + shift, right: box.right + shift };
+}
+export function networkComponentNameBox(c: NetworkComponent, p: NetworkPlacement, dx = 0) {
   const b = required(networkComponentPresentationBounds(c, p) ?? undefined);
   const y = p.y + Math.max(45, b.bottom - p.y + 24);
-  const width = [...c.label].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 16 : 9), 0) + 8;
-  return { id: c.id, left: p.x - width / 2, right: p.x + width / 2, top: y - 16, bottom: y + 5 };
+  const width = networkComponentNameTextWidth(c.label) + 8;
+  return offsetNameBox({ id: c.id, left: p.x - width / 2, right: p.x + width / 2, top: y - 16, bottom: y + 5 }, dx);
 }
 export function annotationBoxes(project: NetworkProject) {
   const components = new Map(project.design.components.map((c) => [c.id, c]));
-  return project.layout.components.map((p) => annotationBox(required(components.get(p.componentId)), p));
+  return project.layout.components.map((p) => networkComponentNameBox(required(components.get(p.componentId)), p));
 }
 const workComponents = new Set(['throttle', 'one-way-throttle', 'volume', 'check-valve']);
 
@@ -204,7 +214,7 @@ export function structuredBranchLayouts(
         },
       });
       const box = (id: string) => required(obstacles(current()).find((b) => b.id === id));
-      const name = (id: string) => annotationBox(required(components.get(id)), required(placements.get(id)));
+      const name = (id: string) => networkComponentNameBox(required(components.get(id)), required(placements.get(id)));
       const port = (id: string, portId: string) =>
         required(position(current(), { kind: 'port', componentId: id, portId }) ?? undefined);
       const workCenter = (id: string) => {

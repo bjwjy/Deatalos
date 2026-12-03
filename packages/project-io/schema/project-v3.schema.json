@@ -312,6 +312,18 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -567,6 +579,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -816,6 +845,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -1035,6 +1081,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -1305,6 +1368,28 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -1596,6 +1681,28 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -1926,6 +2033,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "S": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -2082,6 +2206,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -2244,6 +2385,33 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   },
                   "valveActuation": {
                     "type": "object",
@@ -2502,6 +2670,33 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   },
                   "valveActuation": {
                     "type": "object",
@@ -2958,6 +3153,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -3472,6 +3684,33 @@
                     },
                     "maxItems": 300
                   },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
+                  },
                   "valveActuation": {
                     "type": "object",
                     "properties": {
@@ -3789,6 +4028,33 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   },
                   "valveActuation": {
                     "type": "object",
@@ -4275,6 +4541,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -4443,6 +4726,28 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "C": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -4623,6 +4928,28 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "C": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -4797,6 +5124,28 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "X": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -4971,6 +5320,28 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -5133,6 +5504,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -5301,6 +5689,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -5469,6 +5874,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -5637,6 +6059,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -5805,6 +6244,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -5979,6 +6435,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -6312,6 +6785,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "S": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -6480,6 +6970,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -6669,6 +7176,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -6912,6 +7436,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -7110,6 +7651,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "S": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -7353,6 +7911,33 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   },
                   "valveActuation": {
                     "type": "object",
@@ -7678,6 +8263,33 @@
                     },
                     "maxItems": 300
                   },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
+                  },
                   "valveActuation": {
                     "type": "object",
                     "properties": {
@@ -8044,6 +8656,33 @@
                     },
                     "maxItems": 300
                   },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
+                  },
                   "valveActuation": {
                     "type": "object",
                     "properties": {
@@ -8346,6 +8985,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -8556,6 +9212,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   },
                   "valveActuation": {
                     "type": "object",
@@ -8862,6 +9535,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   },
                   "valveActuation": {
                     "type": "object",
@@ -9175,6 +9865,23 @@
                     },
                     "maxItems": 300
                   },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
+                  },
                   "valveActuation": {
                     "type": "object",
                     "properties": {
@@ -9487,6 +10194,23 @@
                     },
                     "maxItems": 300
                   },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
+                  },
                   "valveActuation": {
                     "type": "object",
                     "properties": {
@@ -9793,6 +10517,28 @@
                     },
                     "maxItems": 300
                   },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
+                  },
                   "valveActuation": {
                     "type": "object",
                     "properties": {
@@ -10098,6 +10844,28 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   },
                   "valveActuation": {
                     "type": "object",
@@ -10411,6 +11179,28 @@
                     },
                     "maxItems": 300
                   },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
+                  },
                   "valveActuation": {
                     "type": "object",
                     "properties": {
@@ -10723,6 +11513,28 @@
                     },
                     "maxItems": 300
                   },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
+                  },
                   "valveActuation": {
                     "type": "object",
                     "properties": {
@@ -11029,6 +11841,33 @@
                     },
                     "maxItems": 300
                   },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
+                  },
                   "valveActuation": {
                     "type": "object",
                     "properties": {
@@ -11334,6 +12173,33 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   },
                   "valveActuation": {
                     "type": "object",
@@ -11647,6 +12513,33 @@
                     },
                     "maxItems": 300
                   },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
+                  },
                   "valveActuation": {
                     "type": "object",
                     "properties": {
@@ -11959,6 +12852,33 @@
                     },
                     "maxItems": 300
                   },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
+                  },
                   "valveActuation": {
                     "type": "object",
                     "properties": {
@@ -12265,6 +13185,38 @@
                     },
                     "maxItems": 300
                   },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "R": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
+                  },
                   "valveActuation": {
                     "type": "object",
                     "properties": {
@@ -12570,6 +13522,38 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "R": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   },
                   "valveActuation": {
                     "type": "object",
@@ -12883,6 +13867,38 @@
                     },
                     "maxItems": 300
                   },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "R": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
+                  },
                   "valveActuation": {
                     "type": "object",
                     "properties": {
@@ -13194,6 +14210,38 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "R": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   },
                   "valveActuation": {
                     "type": "object",
@@ -13527,6 +14575,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "S": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -13737,6 +14802,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "S": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -13992,6 +15074,28 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "X": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   },
                   "motorDisplacementCurve": {
                     "type": "object",
@@ -14379,6 +15483,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "S": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -14535,6 +15656,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -14697,6 +15835,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -14836,6 +15991,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -15004,6 +16176,28 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -15184,6 +16378,28 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -15370,6 +16586,28 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -15544,6 +16782,28 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "IN": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "H": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "R": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -15772,6 +17032,28 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "IN": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "H": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "R": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -15934,6 +17216,18 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "H": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   },
                   "pressureSwitchOutput": {
                     "type": "object",
@@ -16135,6 +17429,28 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "T": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "X": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -16321,6 +17637,28 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -16495,6 +17833,28 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "X": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -16681,6 +18041,28 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "Y": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -16867,6 +18249,28 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "Y": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -17041,6 +18445,33 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "X": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "Y": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -17227,6 +18658,28 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "B": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "X": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -17395,6 +18848,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -17584,6 +19054,23 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "P": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      },
+                      "A": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -17773,6 +19260,18 @@
                       ]
                     },
                     "maxItems": 300
+                  },
+                  "portOilVolumesM3": {
+                    "type": "object",
+                    "properties": {
+                      "H": {
+                        "type": "number",
+                        "minimum": 1e-8,
+                        "maximum": 100
+                      }
+                    },
+                    "required": [],
+                    "additionalProperties": false
                   }
                 },
                 "required": [
@@ -18574,7 +20073,7 @@
               }
             ]
           },
-          "maxItems": 30
+          "maxItems": 100
         },
         "nodes": {
           "type": "array",
@@ -18608,7 +20107,7 @@
             ],
             "additionalProperties": false
           },
-          "maxItems": 60
+          "maxItems": 256
         },
         "connections": {
           "type": "array",
@@ -19078,6 +20577,9 @@
                       "localLossCoefficient"
                     ],
                     "additionalProperties": false
+                  },
+                  "oilStorage": {
+                    "const": "geometry"
                   }
                 },
                 "required": [
@@ -19091,8 +20593,7 @@
                 "additionalProperties": false
               }
             ]
-          },
-          "maxItems": 60
+          }
         },
         "initialConditions": {
           "type": "array",
@@ -19321,7 +20822,7 @@
               }
             ]
           },
-          "maxItems": 30
+          "maxItems": 100
         }
       },
       "required": [
@@ -19534,7 +21035,7 @@
             ],
             "additionalProperties": false
           },
-          "maxItems": 30
+          "maxItems": 100
         },
         "nodes": {
           "type": "array",
@@ -19570,7 +21071,7 @@
             ],
             "additionalProperties": false
           },
-          "maxItems": 60
+          "maxItems": 256
         },
         "routes": {
           "type": "array",
@@ -19675,8 +21176,7 @@
                 "additionalProperties": false
               }
             ]
-          },
-          "maxItems": 60
+          }
         },
         "viewport": {
           "type": "object",

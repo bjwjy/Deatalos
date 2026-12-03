@@ -1,5 +1,6 @@
 #pragma once
 #include "ComponentEssentials.h"
+#include "teaching-port-diagnostic.hpp"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -10,6 +11,9 @@ class HydraulicTeachingHystereticPressure : public hopsan::ComponentQ {
     std::array<double*, 3> pressure{}, flow{}, wave{}, impedance{};
     double *on, *off, *reference, *area, *coefficient, *density, *state;
     double *analog, *low, *high, *voltage;
+    hopsan::Port *sense=nullptr;
+    double *measured=nullptr;
+    double *pressureSignal=nullptr;
     bool active=false;
 
     explicit HydraulicTeachingHystereticPressure(bool isUnloadValve) : unloading(isUnloadValve) {}
@@ -25,7 +29,8 @@ public:
     static hopsan::Component *Switch() { return new HydraulicTeachingHystereticPressure(false); }
     static hopsan::Component *UnloadValve() { return new HydraulicTeachingHystereticPressure(true); }
     void configure() {
-        ports[0]=addPowerPort(unloading ? "X" : "H","NodeHydraulic");
+        ports[0]=addPowerPort(unloading ? "X" : "H","NodeHydraulic","",unloading?hopsan::Port::Required:hopsan::Port::NotRequired);
+        if(!unloading) sense=addReadPort("SenseH","NodeHydraulic","Pressure at the flowing terminal",hopsan::Port::NotRequired);
         addInputVariable("on","Rising trip pressure","Pa",2.5e6,&on);
         addInputVariable("off","Falling reset pressure","Pa",2e6,&off);
         if (unloading) {
@@ -35,6 +40,7 @@ public:
             addInputVariable("Cq","Discharge coefficient","",.67,&coefficient);
             addInputVariable("rho","Oil density","kg/m^3",870,&density);
         } else {
+            addInputVariable("pressureSignalH","Pressure from a condensed hydraulic face","Pa",1e5,&pressureSignal);
             addInputVariable("reference","Project pressure offset","Pa",0,&reference);
             addInputVariable("analog","Analog output mode","",0,&analog);
             addInputVariable("low","Pressure at zero volts","Pa",1e6,&low);
@@ -58,20 +64,22 @@ public:
             wave[i]=getSafeNodeDataPtr(ports[i],hopsan::NodeHydraulic::WaveVariable);
             impedance[i]=getSafeNodeDataPtr(ports[i],hopsan::NodeHydraulic::CharImpedance);
         }
+        if(!unloading && getPort("pressureSignalH")->isConnected()) measured=pressureSignal;
+        else if(sense && sense->isConnected()) measured=getSafeNodeDataPtr(sense,hopsan::NodeHydraulic::Pressure);
         active=false;
         simulateOneTimestep();
     }
     void simulateOneTimestep() {
-        if (!std::isfinite(*wave[0]) || *wave[0]<-1e-5) {
-            stopSimulation("Pressure sensing outside non-cavitating domain");
-            return;
-        }
+        HydraulicPortFault fault;
+        const double head=measured ? *measured : *wave[0];
+        fault.observe(ports[0]->getName().c_str(), head, 0);
+        if (!unloading && fault.stop(*this)) return;
         // The sensing leg is dead-ended. Use the return pressure for the
         // current valve state so changing bypass flow does not anticipate a trip.
         const double datum=unloading
             ? *wave[2]+*impedance[2]*(active ? bypassFlow() : 0)
             : *reference;
-        const double sensed=*wave[0]-datum;
+        const double sensed=head-datum;
         active=active ? sensed>*off : sensed>=*on;
         *state=active ? 1 : 0;
         if (!unloading) {
@@ -80,16 +88,15 @@ public:
                 : *state;
             *voltage=10*fraction;
         }
-        *pressure[0]=*wave[0];
+        *pressure[0]=head;
         *flow[0]=0;
         if (unloading) {
             const double q=active ? bypassFlow() : 0;
             const double p=*wave[1]-*impedance[1]*q;
             const double t=*wave[2]+*impedance[2]*q;
-            if (!std::isfinite(q) || !std::isfinite(p) || !std::isfinite(t) || p < -1e-5 || t < -1e-5) {
-                stopSimulation("Teaching unloading valve outside non-cavitating domain");
-                return;
-            }
+            fault.observe("P", p, -q);
+            fault.observe("T", t, q);
+            if (fault.stop(*this)) return;
             *flow[1]=-q;
             *flow[2]=q;
             *pressure[1]=p;

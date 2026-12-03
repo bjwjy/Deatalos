@@ -95,6 +95,19 @@ export function networkPortLabelPosition(
   if (port.x > placement.x) return { x: port.x + 18, y: port.y - 8, anchor: 'start' };
   return { x: port.x, y: port.y + (port.dy < 0 ? -18 : 28), anchor: 'middle' };
 }
+/** Conservative extent of the upright 12-unit SVG port lettering, in drawing coordinates. */
+export function networkPortLabelBounds(
+  component: NetworkComponent,
+  placement: NetworkPlacement,
+  portId: string,
+): NetworkDrawingBounds | null {
+  if (!networkPortActive(component, portId)) return null;
+  const label = networkPortLabelPosition(component, placement, portId);
+  if (!label) return null;
+  const width = portId.length * 8;
+  const left = label.x - (label.anchor === 'end' ? width : label.anchor === 'middle' ? width / 2 : 0);
+  return { left: left - 2, right: left + width + 2, top: label.y - 12, bottom: label.y + 3 };
+}
 export function networkComponentBounds(
   component: NetworkComponent,
   placement: NetworkPlacement,
@@ -128,12 +141,8 @@ export function networkComponentPresentationBounds(
     { x: body.right, y: body.bottom },
   ];
   for (const port of networkDefinition(component.definition.id, component.definition.version)?.ports ?? []) {
-    if (!networkPortActive(component, port.id)) continue;
-    const label = networkPortLabelPosition(component, placement, port.id);
-    if (!label) continue;
-    const width = port.id.length * 8;
-    const left = label.x - (label.anchor === 'end' ? width : label.anchor === 'middle' ? width / 2 : 0);
-    corners.push({ x: left - 2, y: label.y - 12 }, { x: left + width + 2, y: label.y + 3 });
+    const bounds = networkPortLabelBounds(component, placement, port.id);
+    if (bounds) corners.push({ x: bounds.left, y: bounds.top }, { x: bounds.right, y: bounds.bottom });
   }
   return {
     left: Math.min(...corners.map((p) => p.x)),
