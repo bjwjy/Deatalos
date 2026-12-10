@@ -2,6 +2,7 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { open, type FileHandle } from 'node:fs/promises';
 import path from 'node:path';
+import { parseNativeStopDetails, type NativeStopBatch } from './native-stop-record.cjs';
 
 export class NativeFault extends Error {
   constructor(
@@ -16,11 +17,16 @@ export class NativeAcquisitionFailure extends NativeFault {
   readonly resourcesReleased = true;
 }
 export class NativeRejection extends NativeFault {
+  readonly details;
+  readonly lowPressureOnly;
   constructor(
     readonly reason: string,
-    readonly details: readonly string[],
+    batch: NativeStopBatch,
   ) {
     super('BACKEND_REJECTED', '原生操作被拒绝：' + reason);
+    this.details = batch.details;
+    this.lowPressureOnly =
+      (reason === 'simulation_aborted' || reason === 'initialize_failed') && batch.onlyPressureFloors;
   }
 }
 export interface NativeTransport {
@@ -187,14 +193,9 @@ export class NativeChannel implements NativeTransport {
       value.error.length > 0 &&
       value.error.length <= 120
     ) {
-      const details: unknown = 'details' in value ? value.details : [];
-      if (
-        !Array.isArray(details) ||
-        details.length > 8 ||
-        !details.every((detail: unknown): detail is string => typeof detail === 'string' && detail.length <= 512)
-      )
-        throw new NativeFault('BACKEND_PROTOCOL', '内核返回的故障详情格式无效。');
-      throw new NativeRejection(value.error, details);
+      const batch = parseNativeStopDetails('details' in value ? value.details : []);
+      if (!batch) throw new NativeFault('BACKEND_PROTOCOL', '内核返回的故障详情格式无效。');
+      throw new NativeRejection(value.error, batch);
     }
     if (!value || typeof value !== 'object' || Array.isArray(value) || !('ok' in value) || value.ok !== true)
       throw new NativeFault('BACKEND_REJECTED', '原生操作被拒绝：' + JSON.stringify(value).slice(0, 200));

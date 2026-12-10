@@ -770,7 +770,7 @@
 }
 .c2-calculation-actions > span {
   font-size: 10px;
-  color: #989ba2;
+  color: var(--theme-panel-ink, var(--c1-ink));
 }
 .c2-calculation-actions > span[data-error='true'] {
   color: #ad554d;

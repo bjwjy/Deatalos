@@ -73,6 +73,7 @@ function boundary(c: NetworkComponent, _initial: NetworkInitial | undefined, con
   return { ok: true, value: true };
 }
 
+export const pumpPowerPorts = { S: 'P1', P: 'P2' } as const;
 function pump(c: NetworkComponent, _initial: NetworkInitial | undefined, context: ComponentContext): Result<true> {
   const { add, terminals, integratedPort, reliefBranches, rho } = context;
   const id = nativeId('c', c.id);
@@ -90,8 +91,10 @@ function pump(c: NetworkComponent, _initial: NetworkInitial | undefined, context
       travelM: null,
       readBack: 'displacement',
     });
-  terminals.set(portKey(c.id, 'S'), { category: 'Q', ref: { component: id, port: 'P1' }, pressurePa: null });
-  terminals.set(portKey(c.id, 'P'), { category: 'Q', ref: { component: id, port: 'P2' }, pressurePa: null });
+  const suction = { component: id, port: pumpPowerPorts.S };
+  const delivery = { component: id, port: pumpPowerPorts.P };
+  terminals.set(portKey(c.id, 'S'), { category: 'Q', ref: suction, pressurePa: null });
+  terminals.set(portKey(c.id, 'P'), { category: 'Q', ref: delivery, pressurePa: null });
   if (c.model.version === '0.3.0' || c.model.version === '0.4.0') {
     let branch: string | null = null;
     if (c.parameters.relief?.enabled === 1) {
@@ -106,8 +109,8 @@ function pump(c: NetworkComponent, _initial: NetworkInitial | undefined, context
       });
       reliefBranches.push({ componentId: c.id, ref: { component: branch, port: 'P1' } });
     }
-    integratedPort(c, 'S', { component: id, port: 'P1' }, branch ? { component: branch, port: 'P2' } : null);
-    integratedPort(c, 'P', { component: id, port: 'P2' }, branch ? { component: branch, port: 'P1' } : null);
+    integratedPort(c, 'S', suction, branch ? { component: branch, port: 'P2' } : null);
+    integratedPort(c, 'P', delivery, branch ? { component: branch, port: 'P1' } : null);
   }
 
   return { ok: true, value: true };

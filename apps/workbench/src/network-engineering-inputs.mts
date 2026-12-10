@@ -1,6 +1,19 @@
 import { engineeringUnitChoices } from '@hyd/domain';
 import { associateFieldLabel } from './network-dom.mjs';
 
+/** Model units and display order shared by the property dialog and shortcut card. */
+export const networkNumericInitialFields = [
+  ['positionM', 'm'],
+  ['velocityMPerS', 'm/s'],
+  ['capPressurePa', 'Pa'],
+  ['rodPressurePa', 'Pa'],
+  ['angleRad', 'rad'],
+  ['angularSpeedRadPerS', 'rad/s'],
+  ['pressurePa', 'Pa'],
+  ['openingAreaM2', 'm²'],
+  ['oilVolumeM3', 'm³'],
+] as const;
+
 interface NumericDraft {
   readonly si: number;
   readonly text: string;
@@ -47,6 +60,27 @@ function displayNumber(input: HTMLInputElement, value: number): string {
   return String(Number(value.toPrecision(Number(input.dataset.engineeringPrecision ?? 14))));
 }
 
+export function engineeringInputRangeError(
+  input: HTMLInputElement,
+  name: string,
+  min: number,
+  max: number,
+): string | undefined {
+  const value = engineeringInputValue(input);
+  if (value >= min && value <= max) return;
+  const scale = values.get(input)?.scale ?? 1;
+  const unit = input.dataset.displayUnit;
+  return (
+    name +
+    '须在 ' +
+    displayNumber(input, min / scale) +
+    ' 至 ' +
+    displayNumber(input, max / scale) +
+    (unit && unit !== '1' ? ' ' + unit : '') +
+    ' 之间。'
+  );
+}
+
 export function setEngineeringInputValue(input: HTMLInputElement, si: number): void {
   const scale = values.get(input)?.scale ?? 1;
   input.value = Number.isFinite(si) ? displayNumber(input, si / scale) : '';
@@ -56,7 +90,12 @@ export function setEngineeringInputValue(input: HTMLInputElement, si: number): v
 /** Input initially contains the model value in its declared source scale. An untouched draft round-trips exactly. */
 export function bindEngineeringInputs(root: HTMLElement) {
   for (const input of root.querySelectorAll<HTMLInputElement>('input[type=number][data-engineering-unit]')) {
-    if (values.has(input)) continue;
+    if (values.has(input)) {
+      // A reattached draft may have missed a unit change while it was outside the form.
+      const preference = input.dataset.unitPreference;
+      if (preference) unitViews.get(input)?.(preferences.get(preference) ?? 0);
+      continue;
+    }
     const holder = input.closest('.c1-field') ?? input.closest('label');
     const caption = holder?.querySelector<HTMLElement>('small');
     if (!holder || !caption) continue;
@@ -142,7 +181,9 @@ export function bindEngineeringInputs(root: HTMLElement) {
     }
     if (button) {
       bindUnitPreference(input, preference, (index) => {
-        if (!input.validity.badInput) show(index, values.has(input) ? engineeringInputValue(input) : original);
+        if (!input.validity.badInput && (!values.has(input) || index !== currentIndex)) {
+          show(index, values.has(input) ? engineeringInputValue(input) : original);
+        }
       });
     } else show(0, original);
   }

@@ -458,8 +458,10 @@ export function startDesktop(host: 'teaching' | 'advanced'): void {
             },
       );
       ipcMain.handle('network-tools:start', async (event, ...args: unknown[]) => {
-        if (!toolSender(event) || args.length !== 1 || typeof args[0] !== 'string') return toolError('TOOL_SENDER_INVALID', '请在进阶工作台启用 MCP。');
-        if (toolTarget()?.documentSessionId !== args[0]) return toolError('PROJECT_REQUIRED', '请打开或保存目标文件夹工程后重试。');
+        if (!toolSender(event) || args.length !== 1 || typeof args[0] !== 'string')
+          return toolError('TOOL_SENDER_INVALID', '请在进阶工作台启用 MCP。');
+        if (toolTarget()?.documentSessionId !== args[0])
+          return toolError('PROJECT_REQUIRED', '请打开或保存目标文件夹工程后重试。');
         const result = await toolDiscovery.start();
         return result.ok ? { ok: true, value: { connectionId: result.value.connectionId } } : result;
       });

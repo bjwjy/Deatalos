@@ -1,5 +1,6 @@
 #pragma once
 #include "ComponentEssentials.h"
+#include "hydraulic-stop-record.hpp"
 #include <cmath>
 #include <iomanip>
 #include <sstream>
@@ -20,15 +21,26 @@ inline bool publishPumpSupply(bool coupled, double &inventory,
     return false;
 }
 
-// Non-finite results take precedence over recoverable pressure-floor faults.
+inline void stopAtHydraulicPort(hopsan::Component &component, const char *port, const char *reason,
+                                double value, double capacityM3 = 0) {
+    HydraulicStopRecord record;
+    record.component = component.getName().c_str();
+    record.timeS = component.getTime();
+    record.port = port;
+    record.reason = reason;
+    record.value = value;
+    record.capacityM3 = capacityM3;
+    component.addInfoMessage("Hydraulic port outside model domain", record.tag().c_str());
+    component.stopSimulation();
+}
+
 inline bool exhaustedOilVolume(hopsan::Component &component, const char *port, double inventory, double capacity) {
     if (!std::isfinite(inventory) || !std::isfinite(capacity) || capacity <= 0 || inventory > -capacity) return false;
-    std::ostringstream detail;
-    detail << "HYD_INVENTORY " << port << " exhausted " << std::setprecision(17) << -inventory << ' ' << capacity;
-    component.stopSimulation(detail.str().c_str());
+    stopAtHydraulicPort(component, port, "exhausted", -inventory, capacity);
     return true;
 }
 
+// Non-finite results take precedence over recoverable pressure-floor faults.
 class HydraulicPortFault {
     enum Severity { Valid, BelowFloor, Nonfinite };
     Severity severity = Valid;
@@ -46,9 +58,7 @@ public:
     template<class T> bool stop(T &component, bool trialFloor = false) const {
         if (severity == Valid || (severity == BelowFloor && trialFloor)) return false;
         const char *reason = severity == BelowFloor ? "below_floor" : "nonfinite";
-        std::ostringstream detail;
-        detail << "HYD_PRESSURE " << port << ' ' << reason << ' ' << std::setprecision(17) << pressure;
-        component.stopSimulation(detail.str().c_str());
+        stopAtHydraulicPort(component, port, reason, pressure);
         return true;
     }
 };

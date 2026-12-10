@@ -60,6 +60,11 @@ export function createNetworkFiles(
     'diagnostics' in result
       ? result.diagnostics.map((item) => diagnosticDisplayText(item, hooks.objectForDiagnostic(item))).join('；')
       : '文件操作失败';
+  function finishFileOperation(): void {
+    fileBusy = false;
+    // Controls depend on canvas.editable, including drafts kept across a save.
+    hooks.render();
+  }
   async function activate(document: NetworkProject, sessionId: string, requestId?: string): Promise<void> {
     const result = await request({ action: 'activate', document, sessionId, ...(requestId ? { requestId } : {}) });
     if (result.status !== 'ok' || result.operation !== 'activate') throw new Error(fileError(result));
@@ -102,7 +107,6 @@ export function createNetworkFiles(
         hooks.bindingChanged?.();
         hooks.toast(owner.dirty ? '已保存捕获版本；当前工程仍有未保存修改。' : `已保存：${filePath}`);
         if (operation === hooks.operation()) hooks.clearDiagnostics();
-        hooks.render();
         return !owner.dirty;
       }
       if (result.status === 'cancelled') hooks.toast('已取消保存；当前工程保留。');
@@ -115,7 +119,7 @@ export function createNetworkFiles(
     } finally {
       if (!confirmed) presentNetworkSave('idle');
       owner.confirmSave(capture, 'failed');
-      fileBusy = false;
+      finishFileOperation();
       $('saveProject').removeAttribute('disabled');
       $('saveAs').removeAttribute('disabled');
     }
@@ -178,7 +182,7 @@ export function createNetworkFiles(
       return true;
     } finally {
       main.inert = false;
-      fileBusy = false;
+      finishFileOperation();
     }
   }
   async function fresh(transition?: NetworkProjectTransition): Promise<boolean> {
@@ -218,7 +222,7 @@ export function createNetworkFiles(
       return true;
     } finally {
       main.inert = false;
-      fileBusy = false;
+      finishFileOperation();
     }
   }
   async function restoreRecovery(document: unknown, transition?: NetworkProjectTransition): Promise<boolean> {
@@ -248,7 +252,7 @@ export function createNetworkFiles(
       return false;
     } finally {
       main.inert = false;
-      fileBusy = false;
+      finishFileOperation();
     }
   }
   async function writeArtifact(
@@ -289,7 +293,7 @@ export function createNetworkFiles(
         );
       return false;
     } finally {
-      fileBusy = false;
+      finishFileOperation();
     }
   }
   async function makeExport(
@@ -301,7 +305,7 @@ export function createNetworkFiles(
     try {
       await captureExport(format, destination);
     } finally {
-      fileBusy = false;
+      finishFileOperation();
     }
   }
   async function captureExport(format: 'csv' | 'svg' | 'learning', destination: 'project' | 'external'): Promise<void> {

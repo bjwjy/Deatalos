@@ -8,10 +8,21 @@ import { escapeHtml as esc } from './network-dom.mjs';
 
 export interface FormIssue {
   readonly control: HTMLElement;
+  readonly missing?: boolean;
   readonly message: string;
 }
-export function calculationNumber(key: string, label: string, unit: string, minimum = 0, maximum?: number): string {
-  return `<label class="calculation-field"><span><span data-engineering-label>${esc(label)}</span> <small>${esc(unit)}</small></span><small data-field-error hidden></small><input ${calculationUnitAttributes(unit)} data-duty-field="${key}" data-field-label="${esc(label)}" type="number" step="any" min="${minimum}"${maximum === undefined ? '' : ` max="${maximum}"`} aria-label="${esc(label)}"><small data-field-source hidden>本次要求，请明确填写</small></label>`;
+const optionalNumberAttribute = 'data-calculation-optional';
+
+export function calculationNumber(
+  key: string,
+  label: string,
+  unit: string,
+  minimum = 0,
+  maximum?: number,
+  presence: 'optional' | 'required' = 'required',
+  step: 1 | 'any' = 'any',
+): string {
+  return `<label class="calculation-field"><span><span data-engineering-label>${esc(label)}</span> <small>${esc(unit)}</small></span><small data-field-error hidden></small><input ${calculationUnitAttributes(unit)}${presence === 'optional' ? ' ' + optionalNumberAttribute : ''} data-duty-field="${key}" data-field-label="${esc(label)}" type="number" step="${step}" min="${minimum}"${maximum === undefined ? '' : ` max="${maximum}"`} aria-label="${esc(label)}"><small data-field-source hidden>本次要求，请明确填写</small></label>`;
 }
 export function seedCalculationInput(
   input: HTMLInputElement,
@@ -59,6 +70,7 @@ export function readCalculationNumber(
   if (input.value.trim() === '' || !Number.isFinite(input.valueAsNumber) || !input.checkValidity()) {
     issues.push({
       control: input,
+      missing: input.value.trim() === '' && !input.validity.badInput,
       message: `${context} / ${input.dataset.fieldLabel}：${calculationInputError(input)}`,
     });
     return null;
@@ -71,10 +83,22 @@ function calculationInputError(input: HTMLInputElement): string {
   if (input.validity.rangeUnderflow)
     return Number(input.min) === Number.MIN_VALUE ? '必须大于0' : `不能小于${input.min}`;
   if (input.validity.rangeOverflow) return `不能大于${input.max}`;
+  if (input.step === '1' && input.validity.stepMismatch) return '请输入整数';
   return '请输入范围内的有效数值';
 }
+function optionalNumberIsBlank(input: HTMLInputElement): boolean {
+  return input.hasAttribute(optionalNumberAttribute) && input.value.trim() === '' && !input.validity.badInput;
+}
+
+export function validateCalculationInputOnBlur(input: HTMLInputElement): void {
+  // Keep diagnostics that compare several fields until the user edits their inputs.
+  if (!input.hasAttribute('aria-invalid')) validateCalculationInput(input);
+}
+
 export function validateCalculationInput(input: HTMLInputElement): boolean {
-  const valid = input.value.trim() !== '' && Number.isFinite(input.valueAsNumber) && input.checkValidity();
+  const valid =
+    optionalNumberIsBlank(input) ||
+    (input.value.trim() !== '' && Number.isFinite(input.valueAsNumber) && input.checkValidity());
   input.toggleAttribute('aria-invalid', !valid);
   if (!valid) input.setAttribute('aria-invalid', 'true');
   const error = input.closest('label')?.querySelector<HTMLElement>('[data-field-error]');
@@ -84,21 +108,35 @@ export function validateCalculationInput(input: HTMLInputElement): boolean {
   }
   return valid;
 }
-export function showCalculationIssues(root: HTMLElement, status: HTMLElement, issues: readonly FormIssue[]): void {
+export function clearCalculationIssues(root: HTMLElement): void {
+  for (const input of root.querySelectorAll('[aria-invalid]')) input.removeAttribute('aria-invalid');
+  for (const error of root.querySelectorAll<HTMLElement>('[data-field-error]')) error.hidden = true;
+}
+export function showCalculationIssues(
+  root: HTMLElement,
+  status: HTMLElement,
+  issues: readonly FormIssue[],
+  revealPhase?: (control: HTMLElement) => void,
+): void {
   function reveal(control: HTMLElement) {
+    revealPhase?.(control);
     for (let parent = control.parentElement; parent && parent !== root; parent = parent.parentElement)
       if (parent instanceof HTMLDetailsElement) parent.open = true;
     control.scrollIntoView({ block: 'center' });
     control.focus();
   }
-  for (const input of root.querySelectorAll('[aria-invalid]')) input.removeAttribute('aria-invalid');
-  for (const error of root.querySelectorAll<HTMLElement>('[data-field-error]')) error.hidden = true;
+  clearCalculationIssues(root);
   status.replaceChildren();
   const list = document.createElement('ul');
   for (const issue of issues) {
+    if (issue.control instanceof HTMLInputElement && issue.control.matches('[data-duty-field]')) {
+      const error = issue.control.closest('label')?.querySelector<HTMLElement>('[data-field-error]');
+      if (validateCalculationInput(issue.control) && error) {
+        error.textContent = issue.message;
+        error.hidden = false;
+      }
+    }
     issue.control.setAttribute('aria-invalid', 'true');
-    if (issue.control instanceof HTMLInputElement && issue.control.matches('[data-duty-field]'))
-      validateCalculationInput(issue.control);
     const item = document.createElement('li'),
       button = document.createElement('button');
     button.type = 'button';

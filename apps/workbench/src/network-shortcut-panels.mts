@@ -1,11 +1,13 @@
-import { networkObjectDisplayName, valueReasonDisplay } from '@hyd/domain';
-import { displayNetworkQuantity } from '@hyd/engineering';
+import { fromSI, networkObjectDisplayName, valueReasonDisplay } from '@hyd/domain';
+import { displayNetworkQuantity, isDutySupplyDemand } from '@hyd/engineering';
 import type { NetworkDraftSession } from '@hyd/application';
 import type { NetworkCanvas } from './network-canvas-controller.mjs';
 import type { NetworkRuntime } from './network-runtime-controller.mjs';
-import { element, escapeHtml as esc } from './network-dom.mjs';
+import { element, escapeHtml as esc, setText } from './network-dom.mjs';
+import type { DutyShortcutResult } from './network-duty-results.mjs';
 
 interface Hooks {
+  dutyResult(): DutyShortcutResult;
   editor(): NetworkDraftSession;
   canvas: NetworkCanvas;
   simulation: NetworkRuntime;
@@ -50,7 +52,8 @@ export function createNetworkShortcutPanels(hooks: Hooks) {
   });
   calculate.className = 'c1-apply';
   calculate.dataset.shortcutCalculate = '';
-  const select = button('自动选配', () => element('basicSelect').click());
+  const sourceSelect = element('basicSelect');
+  const select = button('自动选配', () => sourceSelect.click());
   select.className = 'c1-link';
   select.hidden = true;
   basicActions.append(basicStatus, select, calculate);
@@ -58,34 +61,67 @@ export function createNetworkShortcutPanels(hooks: Hooks) {
   let lastData = '',
     lastRun = '',
     selectedTask = '';
-  let mirrors: { source: HTMLInputElement; view: HTMLInputElement }[] = [];
-  basicSummary.innerHTML =
-    '<div><dt>需求压力</dt><dd><span></span><small>MPa</small></dd></div><div><dt>需求流量</dt><dd><span></span><small>L/min</small></dd></div><div><dt>轴功率估计</dt><dd><span></span><small>kW</small></dd></div>';
-  const output = [...basicSummary.querySelectorAll('dd span')];
+  let mirrors: { source: HTMLInputElement; sync(): void }[] = [];
+  function syncBasicInputs(): void {
+    for (const mirror of mirrors) mirror.sync();
+  }
+  const unitUpdates = new MutationObserver(syncBasicInputs);
+  function addReading() {
+    const row = document.createElement('div'),
+      label = document.createElement('dt'),
+      reading = document.createElement('dd'),
+      value = document.createElement('span'),
+      unit = document.createElement('small');
+    reading.append(value, unit);
+    row.append(label, reading);
+    basicSummary.append(row);
+    return (caption: string, text: string, symbol: string) => {
+      setText(label, caption);
+      setText(value, text);
+      setText(unit, symbol);
+    };
+  }
+  const pressure = addReading(),
+    flow = addReading(),
+    powerOrForce = addReading();
 
   function renderBasicSummary(): void {
-    const result = element('basicResult');
-    const table = result.querySelector('table');
-    const row = table?.querySelector('tbody tr');
-    const values = row ? [...row.querySelectorAll('td')] : [];
-    for (const [i, node] of output.entries()) {
-      const text = values[i + 1]?.textContent ?? '—';
-      if (node.textContent !== text) node.textContent = text;
+    const result = hooks.dutyResult();
+    const phase = result.kind === 'design' ? result.firstPhase : undefined;
+    const spring = phase?.springReturn;
+    const supply = phase && isDutySupplyDemand(phase) ? phase : undefined;
+    if (spring) {
+      pressure('A 腔背压', fromSI('pressure', spring.backPressurePa).toPrecision(6), 'MPa');
+      flow('回油流量', fromSI('flow', spring.flowM3PerS).toPrecision(5), 'L/min');
+      powerOrForce('回程力裕量', spring.forceMarginN.toPrecision(5), 'N');
+    } else {
+      pressure('需求压力', supply ? fromSI('pressure', supply.pressurePa).toPrecision(6) : '—', 'MPa');
+      flow('需求流量', supply ? fromSI('flow', supply.flowM3PerS).toPrecision(5) : '—', 'L/min');
+      powerOrForce('轴功率估计', supply ? fromSI('power', supply.shaftPowerW).toPrecision(6) : '—', 'kW');
     }
     const message = element('basicStatus').textContent ?? '';
-    const status = table
-      ? result.dataset.satisfied === 'true'
-        ? '已核算'
-        : '有供油缺口'
-      : message.includes('请选择') || message.includes('请填写')
-        ? '请补齐条件'
-        : message.includes('超过') || message.includes('不支持')
-          ? '未通过核算'
-          : '尚未核算';
-    if (basicStatus.textContent !== status) basicStatus.textContent = status;
+    const status =
+      result.kind === 'report'
+        ? '已生成工况报告'
+        : result.kind === 'design'
+          ? result.satisfied
+            ? '已核算'
+            : result.hasReturn
+              ? '供油或回程力不足'
+              : '有供油缺口'
+          : result.kind === 'incomplete'
+            ? '请补齐条件'
+            : result.kind === 'failed'
+              ? '未通过核算'
+              : '尚未核算';
+    setText(basicStatus, status);
     if (basicStatus.title !== message) basicStatus.title = message;
-    if (basicSummary.dataset.valid !== String(!!table)) basicSummary.dataset.valid = String(!!table);
-    if (select.hidden !== !table) select.hidden = !table;
+    const valid = String(!!(spring || supply));
+    if (basicSummary.dataset.valid !== valid) basicSummary.dataset.valid = valid;
+    const showSelection = result.kind === 'design' || (result.kind === 'report' && result.showSelection);
+    if (select.hidden === showSelection) select.hidden = !showSelection;
+    const disabled = sourceSelect.hasAttribute('disabled');
+    if (select.disabled !== disabled) select.disabled = disabled;
   }
   function taskOptions() {
     return [...element('basicPhases').querySelectorAll<HTMLElement>('[data-duty-action]')].flatMap((action) => {
@@ -98,17 +134,7 @@ export function createNetworkShortcutPanels(hooks: Hooks) {
         active,
         value: option.value,
         key: (action.dataset.dutyAction ?? '') + ':' + option.value,
-        label:
-          (action.dataset.actionLabel ?? '执行器') +
-          ' · ' +
-          (hooks.editor().document.design.components.find((component) => component.id === action.dataset.dutyAction)
-            ?.typeId === 'cylinder'
-            ? option.value === 'forward'
-              ? '前进'
-              : '后退'
-            : option.value === 'forward'
-              ? '正转'
-              : '反转'),
+        label: (action.dataset.actionLabel ?? '执行器') + ' · ' + option.label,
       }));
     });
   }
@@ -121,20 +147,18 @@ export function createNetworkShortcutPanels(hooks: Hooks) {
       '</option>' +
       options.map((option) => '<option value="' + esc(option.key) + '">' + esc(option.label) + '</option>').join('');
     if (task.innerHTML !== markup) task.innerHTML = markup;
-    if (
-      !options.some(
-        (option) => option.key === selectedTask && option.active.checked && option.direction.value === option.value,
-      )
-    )
-      selectedTask =
-        options.find((option) => option.active.checked && option.direction.value === option.value)?.key ?? '';
-    task.value = selectedTask;
-    const action = options.find((option) => option.key === selectedTask)?.action;
+    const activeOptions = options.filter((option) => option.active.checked && option.direction.value === option.value);
+    const selected = activeOptions.find((option) => option.key === selectedTask) ?? activeOptions[0];
+    selectedTask = selected?.key ?? '';
+    // The same actuator and direction can occur in several phases with different demands.
+    task.selectedIndex = selected ? options.indexOf(selected) + 1 : 0;
+    const action = selected?.action;
     const inputs = ['speed', 'load'].flatMap((key) => {
       const input = action?.querySelector<HTMLInputElement>('[data-duty-field="' + key + '"]');
       return input ? [input] : [];
     });
     if (inputs.length !== mirrors.length || inputs.some((input, index) => mirrors[index]?.source !== input)) {
+      unitUpdates.disconnect();
       mirrors = [];
       basicFields.replaceChildren();
       for (const [index, input] of inputs.entries()) {
@@ -147,13 +171,6 @@ export function createNetworkShortcutPanels(hooks: Hooks) {
         copy.step = 'any';
         copy.id = 'shortcut-basic-' + index;
         label.htmlFor = copy.id;
-        label.textContent = input.dataset.fieldLabel ?? '需求';
-        unit.textContent = input.closest('label')?.querySelector('small')?.textContent ?? '';
-        copy.setAttribute('aria-label', '快捷核算 ' + label.textContent + ' ' + unit.textContent);
-        for (const key of ['min', 'max']) {
-          const value = input.getAttribute(key);
-          if (value !== null) copy.setAttribute(key, value);
-        }
         copy.addEventListener('input', () => {
           if (!source.contains(input)) return;
           input.value = copy.value;
@@ -163,16 +180,31 @@ export function createNetworkShortcutPanels(hooks: Hooks) {
         copy.addEventListener('change', () => input.dispatchEvent(new Event('change', { bubbles: true })));
         row.append(label, copy, unit);
         basicFields.append(row);
-        mirrors.push({ source: input, view: copy });
+        const fallbackUnit = input.closest('label')?.querySelector('small')?.textContent ?? '';
+        function sync(): void {
+          const symbol = input.dataset.displayUnit ?? fallbackUnit;
+          const name = input.dataset.fieldLabel ?? '需求';
+          const unitChanged = unit.textContent !== symbol;
+          if (unitChanged || label.textContent !== name) {
+            setText(label, name);
+            setText(unit, symbol);
+            copy.setAttribute('aria-label', '快捷核算 ' + name + ' ' + symbol);
+          }
+          if (copy.min !== input.min) copy.min = input.min;
+          if (copy.max !== input.max) copy.max = input.max;
+          if ((unitChanged || document.activeElement !== copy) && copy.value !== input.value) copy.value = input.value;
+        }
+        mirrors.push({ source: input, sync });
+        unitUpdates.observe(input, { attributeFilter: ['data-display-unit'] });
       }
     }
-    for (const { source, view } of mirrors) if (document.activeElement !== view) view.value = source.value;
+    syncBasicInputs();
     calculate.disabled = inputs.length === 0;
     renderBasicSummary();
   }
   task.addEventListener('change', () => {
     const options = taskOptions();
-    const chosen = options.find((option) => option.key === task.value);
+    const chosen = options[task.selectedIndex - 1];
     if (chosen) {
       for (const active of new Set(options.map((option) => option.active))) {
         const checked = active === chosen.active;
@@ -341,7 +373,9 @@ export function createNetworkShortcutPanels(hooks: Hooks) {
       element('controllerSummary').hidden = true;
     }
   }
-  new MutationObserver(renderBasicSummary).observe(element('basicResult'), { childList: true, subtree: true });
+  const summaryUpdates = new MutationObserver(renderBasicSummary);
+  summaryUpdates.observe(element('basicStatus'), { childList: true, subtree: true, characterData: true });
+  summaryUpdates.observe(sourceSelect, { attributeFilter: ['disabled'] });
   dataChoices.addEventListener('change', (event) => {
     if (!(event.target instanceof HTMLInputElement) || !event.target.dataset.shortcutReadout) return;
     const fields = [...dataChoices.querySelectorAll<HTMLInputElement>('[data-shortcut-readout]:checked')].flatMap(
@@ -357,8 +391,16 @@ export function createNetworkShortcutPanels(hooks: Hooks) {
     renderData();
   });
   for (const event of ['input', 'change'])
-    element('basicDutyForm').addEventListener(event, () => {
-      for (const { source, view } of mirrors) if (document.activeElement !== view) view.value = source.value;
+    element('basicDutyForm').addEventListener(event, (change) => {
+      if (
+        event === 'change' &&
+        change.target instanceof Element &&
+        change.target.matches('[data-duty-active], [data-duty-direction]')
+      ) {
+        renderBasicFields();
+        return;
+      }
+      syncBasicInputs();
       renderBasicSummary();
     });
   return { render };

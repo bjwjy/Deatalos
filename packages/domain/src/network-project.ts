@@ -32,6 +32,19 @@ export function readSIParameters(
   );
   return Object.fromEntries(list.map((p) => [p.key, r.number(raw[p.key], `${field}/${p.key}`, p.minimum, p.maximum)]));
 }
+/** Design initial conditions and runtime commands use the same physical opening rule. */
+export function readOpeningArea(
+  r: ContractReader,
+  input: unknown,
+  field: string,
+  component: NetworkComponent | undefined,
+): number {
+  const maximum = component?.parameters.hydraulic?.maximumAreaM2 ?? 0;
+  const area = r.number(input, field, 0, maximum);
+  if (component?.typeId === 'manual-shutoff' && area !== 0 && area !== maximum)
+    r.fail('CONTROL_INVALID', field, '截止阀仅支持全开或关闭。');
+  return area;
+}
 export function readPosition(r: ContractReader, input: unknown, field: string): ValvePositionId {
   if (input === 'extend' || input === 'neutral' || input === 'retract') return input;
   r.fail('CONTROL_INVALID', field, '未知阀位。');
@@ -404,10 +417,7 @@ function initial(
   }
   if (head.kind === 'throttle') {
     const raw = read(['openingAreaM2']);
-    const maximum = c?.parameters.hydraulic?.maximumAreaM2 ?? 0;
-    const openingAreaM2 = r.number(raw.openingAreaM2, `${field}/openingAreaM2`, 0, maximum);
-    if (c?.typeId === 'manual-shutoff' && openingAreaM2 !== 0 && openingAreaM2 !== maximum)
-      r.fail('CONTROL_INVALID', field + '/openingAreaM2', '截止阀初态必须是全开或关闭。');
+    const openingAreaM2 = readOpeningArea(r, raw.openingAreaM2, field + '/openingAreaM2', c);
     return {
       componentId,
       kind: 'throttle',

@@ -910,7 +910,7 @@ export function networkStepCapability(components: readonly StepComponent[]) {
           : '单马达采用25 μs；100/50 μs未通过既有1 mrad角度对照预算。'
         : boundedActuatorPolicy
           ? '含有界执行器的回路采用50 μs，保留25 μs用于弹簧回程、缓冲和限位对照。'
-          : modelSetVersion === '0.8.0' && components.some(c => c.model.id === 'teaching:accumulator')
+          : modelSetVersion === '0.8.0' && components.some((c) => c.model.id === 'teaching:accumulator')
             ? '多变气体蓄能器采用50 μs，保留25 μs充放油/排空对照；既有泵/马达的更严格规则优先。'
             : modelSetVersion === '0.7.0'
               ? '调速/负载控制教学阀采用50 μs，保留25 μs独立回路对照；已有泵/马达更严格限制优先。'

@@ -12,6 +12,25 @@ export function parameterRuleField(component: NetworkComponent, group: string, k
   const locked = networkParameterRule(component, group, key)?.mode === 'locked';
   return `<button type="button" class="parameter-lock" data-rule-row data-rule-toggle data-rule-group="${esc(group)}" data-rule-key="${esc(key)}" data-rule-mode="${locked ? 'locked' : 'none'}" aria-pressed="${locked}" aria-label="${locked ? '解锁' : '锁定'}${esc(parameterDisplayName(key))}" title="${locked ? '已锁定，计算和AI不可改变；点击解锁' : '未锁定，点击锁定'}">${networkUiIcon(locked ? 'lock' : 'unlock')}</button>`;
 }
+function showLock(button: HTMLButtonElement, key: string, locked: boolean): void {
+  button.dataset.ruleMode = locked ? 'locked' : 'none';
+  button.innerHTML = networkUiIcon(locked ? 'lock' : 'unlock');
+  button.setAttribute('aria-pressed', String(locked));
+  button.setAttribute(
+    'aria-label',
+    (locked ? '解锁' : '锁定') + (button.dataset.fieldName ?? parameterDisplayName(key)),
+  );
+  button.title = locked ? '已锁定，计算和AI不可改变；点击解锁' : '未锁定，点击锁定';
+}
+export function syncParameterLocks(root: HTMLElement, component: NetworkComponent): void {
+  for (const button of root.querySelectorAll<HTMLButtonElement>('[data-rule-toggle]')) {
+    const group = button.dataset.ruleGroup,
+      key = button.dataset.ruleKey;
+    if (!group || !key) continue;
+    const locked = networkParameterRule(component, group, key)?.mode === 'locked';
+    if ((button.dataset.ruleMode === 'locked') !== locked) showLock(button, key, locked);
+  }
+}
 export function bindParameterRuleFields(root: HTMLElement, change?: ParameterLockChange): void {
   for (const button of root.querySelectorAll<HTMLButtonElement>('[data-rule-toggle]')) {
     const label = button.closest('label');
@@ -36,15 +55,8 @@ export function bindParameterRuleFields(root: HTMLElement, change?: ParameterLoc
       const locked = button.dataset.ruleMode !== 'locked';
       const outcome = change ? change(group, key, locked) : 'staged';
       if (outcome === false) return;
-      button.dataset.ruleMode = locked ? 'locked' : 'none';
       button.dataset.ruleModified = String(outcome === 'staged');
-      button.innerHTML = networkUiIcon(locked ? 'lock' : 'unlock');
-      button.setAttribute('aria-pressed', String(locked));
-      button.setAttribute(
-        'aria-label',
-        (locked ? '解锁' : '锁定') + (button.dataset.fieldName ?? parameterDisplayName(key)),
-      );
-      button.title = locked ? '已锁定，计算和AI不可改变；点击解锁' : '未锁定，点击锁定';
+      showLock(button, key, locked);
     });
   }
 }

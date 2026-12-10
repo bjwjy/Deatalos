@@ -194,6 +194,9 @@ export function createNetworkSizing(hooks: SizingHooks) {
     else hooks.diagnostics(artifact.diagnostics);
   });
   return {
+    get shortcutResult() {
+      return existing.shortcutResult;
+    },
     invalidate() {
       invalidate('窗口已关闭，预览已取消；工程保留。');
       existing.invalidate('窗口已关闭，预览已取消。');

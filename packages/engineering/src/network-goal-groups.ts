@@ -7,8 +7,13 @@ import {
   type NetworkProject,
   type Result,
 } from '@hyd/domain';
-import { independentDutyGroups, independentFlowSplitRequest } from './network-duty-groups.js';
-import { parseNetworkDutyRequest, type NetworkDutyPlan } from './network-duty.js';
+import { independentDutyGroups, independentFlowSplitRequest, type DutySupplyGroup } from './network-duty-groups.js';
+import {
+  parseNetworkDutyRequest,
+  type NetworkDutyPlan,
+  type NetworkDutyReportRequest,
+  type NetworkDutyRequest,
+} from './network-duty.js';
 import { goalValue } from './network-goal-selection.js';
 import {
   networkGoalSupplySatisfied,
@@ -45,11 +50,38 @@ export interface IndependentGoalPlan {
   readonly current: readonly IndependentGoalGroup[];
   readonly alternatives: readonly IndependentGoalCandidate[];
 }
-type GroupRequest = { readonly pumpId: string } & (
+export type IndependentGoalInput = { readonly pumpId: string } & (
   | { readonly kind: 'idle' }
   | { readonly kind: 'pending'; readonly reason: string }
-  | { readonly kind: 'ready'; readonly goal: unknown }
+  | { readonly kind: 'ready'; readonly duty: NetworkDutyRequest }
 );
+
+// Inspect the group request only after topology and phase membership establish that the pump participates.
+export function classifyIndependentGoalInputs(
+  groups: readonly DutySupplyGroup[],
+  includedActions: readonly (readonly string[])[],
+  readGroup: (group: DutySupplyGroup) => NetworkDutyReportRequest,
+): readonly IndependentGoalInput[] {
+  const active = [...new Set(includedActions.flat())];
+  const uncovered = active.filter((id) => !groups.some((group) => group.componentIds.has(id)));
+  const missingActions = !includedActions.length || includedActions.some((ids) => !ids.length);
+  return groups.map((group): IndependentGoalInput => {
+    const pumpId = group.pump.id;
+    if (group.result.kind === 'blocked') return { pumpId, kind: 'pending', reason: group.result.reason };
+    if (uncovered.length)
+      return { pumpId, kind: 'pending', reason: '有已勾选的执行器无法归入现有供油组：' + uncovered.join('、') };
+    if (missingActions) return { pumpId, kind: 'pending', reason: '请纳入至少一个工况，并为每个纳入的工况勾选动作。' };
+    if (!active.some((id) => group.componentIds.has(id))) return { pumpId, kind: 'idle' };
+    const { duty, pendingPhases } = readGroup(group);
+    if (duty && !pendingPhases.length) return { pumpId, kind: 'ready', duty };
+    const reason = pendingPhases.map((phase) => phase.name + ' · ' + phase.reason).join('；');
+    return { pumpId, kind: 'pending', reason: reason ? reason.slice(0, 1550) : '请补齐本组工况。' };
+  });
+}
+
+type GroupRequest =
+  | Exclude<IndependentGoalInput, { kind: 'ready' }>
+  | { readonly pumpId: string; readonly kind: 'ready'; readonly goal: unknown };
 
 function readGroups(input: unknown, groupCount: number) {
   const json = checkJson(input);

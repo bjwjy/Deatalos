@@ -234,6 +234,17 @@ export interface DutyPendingPhase {
   readonly kind: 'incomplete' | 'excluded';
   readonly reason: string;
 }
+const pendingReasonLimit = 1600;
+
+export function incompleteDutyPhase(name: string, reason: string): DutyPendingPhase {
+  const ending = '…（其余内容见工况输入）';
+  const summary =
+    reason.length <= pendingReasonLimit
+      ? reason
+      : reason.slice(0, pendingReasonLimit - ending.length).replace(/[\uD800-\uDBFF]$/u, '') + ending;
+  return { name, kind: 'incomplete', reason: summary };
+}
+
 export interface NetworkDutyReportRequest {
   readonly duty: NetworkDutyRequest | null;
   readonly pendingPhases: readonly DutyPendingPhase[];
@@ -484,11 +495,10 @@ function readDutyPhases(r: ContractReader, input: unknown, boundary = false): re
       initial: [-273, 2000],
       cycles: [1, 1e9],
     });
-    if (
-      cycleThermal &&
-      (!phase.pumpStorage || (cycleThermal.cycles !== undefined && !Number.isInteger(cycleThermal.cycles)))
-    )
-      r.fail('DUTY_INVALID', p, '循环热边界须配定量泵储能工况，循环次数须为整数。');
+    if (cycleThermal && !phase.pumpStorage)
+      r.fail('DUTY_INVALID', p + '/cycleThermal', '循环热边界须配定量泵储能工况。');
+    if (cycleThermal?.cycles !== undefined && !Number.isInteger(cycleThermal.cycles))
+      r.fail('DUTY_INVALID', p + '/cycleThermal/cycles', '循环次数须为整数。');
     if (resetStudy && (!boundary || phase.accumulatorOilVolumeM3 !== undefined || phase.pumpStorage))
       r.fail('DUTY_INVALID', p, '增压器复位须为独立工况。');
     if (phase.switchPrevious !== undefined && phase.switchPrevious !== 'on' && phase.switchPrevious !== 'off')
@@ -721,6 +731,35 @@ export function parseNetworkDutyPhases(input: unknown): Result<readonly DutyPhas
   return reader.finish(readDutyPhases(reader, input));
 }
 
+/** The ordinary duty calculation requires a unique physical pump. Other supply modes have their own rules. */
+export function dutyTargetPumpDiagnostic(pumps: readonly NetworkComponent[], pumpId: string) {
+  const pump = pumps[0];
+  if (pumps.length === 1 && pump && pump.id !== pumpId)
+    return diagnostic('DUTY_INVALID', '/duty/pumpId', '所选目标泵与工程中的唯一泵不匹配，请重新选择目标泵。');
+  return undefined;
+}
+
+export function dutyValvePositionDiagnostic(
+  valve: NetworkComponent | undefined,
+  positionId: string,
+  phaseIndex: number,
+  valveIndex: number,
+) {
+  if (valve && positionId === 'neutral' && !networkValvePositions(valve).includes('neutral'))
+    return diagnostic(
+      'DUTY_INVALID',
+      `/duty/phases/${phaseIndex}/valves/${valveIndex}/positionId`,
+      `二位阀“${valve.label || valve.id}”没有中位，请重新选择。`,
+    );
+  return undefined;
+}
+
+export function dutyPumpEfficiencyDiagnostic(volumetric: number | null, total: number | null) {
+  if (volumetric !== null && total !== null && volumetric > 0 && total > volumetric && total <= 1)
+    return diagnostic('DUTY_INVALID', '/duty/totalEfficiency', '泵总效率不能大于容积效率。');
+  return undefined;
+}
+
 export function parseNetworkDutyRequest(input: unknown): Result<NetworkDutyRequest> {
   const json = checkJson(input);
   if (!json.ok) return json;
@@ -748,16 +787,22 @@ export function parseNetworkDutyRequest(input: unknown): Result<NetworkDutyReque
           .map((value, index) => r.text(value, '/duty/automaticFields/' + index, 1, 180));
   r.unique(automaticFields, '/duty/automaticFields');
   const independentInputs = o.boundary === true || (phases.length > 0 && phases.every((p) => p.service));
+  const pumpVolumetricEfficiency = independentInputs
+    ? 1
+    : number(o.pumpVolumetricEfficiency, '/duty/pumpVolumetricEfficiency', Number.MIN_VALUE, 1);
+  const totalEfficiency = independentInputs
+    ? 1
+    : number(o.totalEfficiency, '/duty/totalEfficiency', Number.MIN_VALUE, 1);
+  const efficiencyError = dutyPumpEfficiencyDiagnostic(pumpVolumetricEfficiency, totalEfficiency);
+  if (efficiencyError) r.fail(efficiencyError.code, efficiencyError.field, efficiencyError.message);
   return r.finish({
     pumpId: r.id(o.pumpId, '/duty/pumpId'),
     ...(o.boundary === true ? { boundary: true as const } : {}),
     angularSpeedRadPerS: independentInputs
       ? 0
       : number(o.angularSpeedRadPerS, '/duty/angularSpeedRadPerS', Number.MIN_VALUE, 5000),
-    pumpVolumetricEfficiency: independentInputs
-      ? 1
-      : number(o.pumpVolumetricEfficiency, '/duty/pumpVolumetricEfficiency', Number.MIN_VALUE, 1),
-    totalEfficiency: independentInputs ? 1 : number(o.totalEfficiency, '/duty/totalEfficiency', Number.MIN_VALUE, 1),
+    pumpVolumetricEfficiency,
+    totalEfficiency,
     pressureLimitPa: independentInputs ? 0 : number(o.pressureLimitPa, '/duty/pressureLimitPa', Number.MIN_VALUE, 70e6),
     phases,
     automaticFields,
@@ -776,7 +821,7 @@ export function parseNetworkDutyReportRequest(duty: unknown, pendingPhases: unkn
       return {
         name: r.text(phase.name, path + '/name', 1, 80),
         kind: phase.kind === 'excluded' ? 'excluded' : 'incomplete',
-        reason: r.text(phase.reason, path + '/reason', 1, 1600),
+        reason: r.text(phase.reason, path + '/reason', 1, pendingReasonLimit),
       };
     },
   );
@@ -846,6 +891,10 @@ export function reviewNetworkDuty(document: NetworkProject, input: NetworkDutyRe
           .join('；');
         if (attempt.diagnostics.every((item) => item.code === 'DUTY_TARGET_BLOCKED')) {
           phases.push({ name: phase.name, kind: 'blocked', reason });
+          continue;
+        }
+        if (attempt.diagnostics.every((item) => item.code === 'DUTY_INVALID' || item.code === 'PARAMETER_INVALID')) {
+          phases.push({ name: phase.name, kind: 'incomplete', reason });
           continue;
         }
         phases.push({
@@ -1107,7 +1156,8 @@ function calculateNetworkDuty(
     tank = dutyMainTank(project, req.pumpId);
   if (pumps.length !== 1 || !pump)
     return fail(`工程中检测到${pumps.length}个泵；当前工况计算只支持一个泵，包含未连接的元件。`);
-  if (pump.id !== req.pumpId) return fail('所选目标泵与工程中的唯一泵不匹配，请重新选择目标泵。');
+  const targetError = dutyTargetPumpDiagnostic(pumps, req.pumpId);
+  if (targetError) return { ok: false, diagnostics: [targetError] };
   if (!tank)
     return fail(`工程中检测到${tanks.length}个油箱。主油箱须唯一，四口外泄液控单向阀的第二油箱仅可用于独立 Y 泄油。`);
   const limits = dutyComponentLimits(project, req);
@@ -1149,7 +1199,6 @@ function calculateNetworkDuty(
       return fail('摆角或逐工况排量核算限单泵、单油箱及单执行器的理想主油路。');
   }
   if (tankPressure === undefined) return fail('回油箱压力缺失，不能推断计算基准。');
-  if (req.totalEfficiency > req.pumpVolumetricEfficiency) return fail('泵总效率不能大于容积效率。');
   const accessories = project.design.components.filter(
     (component) => dutyAccessoryTypes.has(component.typeId) && !boundary?.ids.has(component.id),
   );
@@ -1405,12 +1454,11 @@ function calculateNetworkDuty(
       return fail(phase.name + '：多缸回油附件须启用实际分流，才能确定各附件的实际回油量。');
     if (phase.valves.length !== valves.length || phase.valves.some((v) => !valves.some((c) => c.id === v.componentId)))
       return fail(phase.name + '：须明确列出回路所有换向阀的工况阀位。');
-    if (
-      phase.valves.some(
-        (v) => !networkValvePositions(valves.find((c) => c.id === v.componentId)!).includes(v.positionId),
-      )
-    )
-      return fail(phase.name + '：二位阀没有中位，请重新选择。');
+    for (const [valveIndex, command] of phase.valves.entries()) {
+      const valve = valves.find((part) => part.id === command.componentId);
+      const invalid = dutyValvePositionDiagnostic(valve, command.positionId, index, valveIndex);
+      if (invalid) return { ok: false, diagnostics: [invalid] };
+    }
     const phaseGraph = dutyPhasePaths(
       project,
       phase,

@@ -13,6 +13,7 @@ import {
   networkSelectionPolicy,
   parseNetworkDutyRequest,
   type IndependentGoalGroup,
+  type IndependentGoalInput,
   type CombinedDutyCoverage,
   type NetworkDutyPlan,
   type NetworkDutyRequest,
@@ -28,11 +29,7 @@ interface GoalHooks {
   combined(): boolean;
   apply(preview: NetworkGoalCandidatePreview, index: number): boolean;
 }
-export type IndependentGoalInput = { readonly pumpId: string } & (
-  | { readonly kind: 'idle' }
-  | { readonly kind: 'pending'; readonly reason: string }
-  | { readonly kind: 'ready'; readonly duty: NetworkDutyRequest }
-);
+export type { IndependentGoalInput } from '@hyd/engineering';
 const pressure = (value: number) => fromSI('pressure', value).toPrecision(6);
 const flow = (value: number) => fromSI('flow', value).toPrecision(5);
 export function dutyLimits(plan: NetworkDutyPlan): string {

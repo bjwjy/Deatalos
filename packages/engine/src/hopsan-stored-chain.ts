@@ -154,7 +154,7 @@ export function coupleStoredMeters(
   links: Link[],
   numerical: ReadonlyMap<string, string>,
   monitor: boolean,
-  filter?: {end:number; head:number; loss:number; tailLoss?:number},
+  filter?: { end: number; head: number; loss: number; tailLoss?: number },
 ) {
   const index = components.findIndex((c) => c.id === id),
     meter = components[index];
@@ -194,14 +194,16 @@ export function coupleStoredMeters(
       joint = leg[1] === 'P1' ? 'jointA' : 'jointB';
       components[n] = { ...owner, start: owner.start.map(([p, f, v]) => [p === leg[1] ? joint : p, f, v] as const) };
     } else {
-      const remaining = links.filter(l => l !== leg && l[0] === owner.id);
+      const remaining = links.filter((l) => l !== leg && l[0] === owner.id);
       const load = remaining.length === 1 ? remaining[0] : undefined;
-      const meter = load && components.find(c => c.id === load[2] && c.type === 'HydraulicLaminarOrifice');
-      const far = meter && links.find(l => l[2] === meter.id && l !== load);
-      const source = far && components.find(c => c.id === far[0] && c.type === 'HydraulicMultiPressureSourceC');
-      const fixedLoad = source && meter && source.inputs.p != null && meter.inputs.Kc! > 0
-        ? { boundaryHead: source.inputs.p, boundaryConductance: meter.inputs.Kc! } : {};
-      if (fixedLoad.boundaryConductance && filter?.end !== k+1) linearBoundary = true;
+      const meter = load && components.find((c) => c.id === load[2] && c.type === 'HydraulicLaminarOrifice');
+      const far = meter && links.find((l) => l[2] === meter.id && l !== load);
+      const source = far && components.find((c) => c.id === far[0] && c.type === 'HydraulicMultiPressureSourceC');
+      const fixedLoad =
+        source && meter && source.inputs.p != null && meter.inputs.Kc! > 0
+          ? { boundaryHead: source.inputs.p, boundaryConductance: meter.inputs.Kc! }
+          : {};
+      if (fixedLoad.boundaryConductance && filter?.end !== k + 1) linearBoundary = true;
       components[n] = {
         id: owner.id,
         type: 'HydraulicTeachingPipeEnd',
@@ -211,7 +213,7 @@ export function coupleStoredMeters(
           bulk: owner.inputs.Beta_e ?? owner.inputs.Beta!,
           initial: owner.start[0]?.[2] ?? owner.inputs.p0!,
           stopAtFloor: Number(monitor),
-          ...(filter?.end===k+1 ? {filteredOutlet:1} : fixedLoad),
+          ...(filter?.end === k + 1 ? { filteredOutlet: 1 } : fixedLoad),
         },
         start: [],
       };
@@ -225,14 +227,15 @@ export function coupleStoredMeters(
     id,
     type: 'HydraulicTeachingStoredPipe',
     constants: {
-      ...(linear ? { R: 1 / meter.inputs.Kc! }
-        : { R: 0, gain: meter.inputs.C_q! * Math.sqrt(2 / meter.inputs.rho!) }),
-      ...(linear && filter ? {
-        filterEnd: filter.end,
-        filterHead: filter.head,
-        filterLoss: filter.loss,
-        ...(filter.tailLoss === undefined ? {} : { filterTailLoss: filter.tailLoss }),
-      } : {}),
+      ...(linear ? { R: 1 / meter.inputs.Kc! } : { R: 0, gain: meter.inputs.C_q! * Math.sqrt(2 / meter.inputs.rho!) }),
+      ...(linear && filter
+        ? {
+            filterEnd: filter.end,
+            filterHead: filter.head,
+            filterLoss: filter.loss,
+            ...(filter.tailLoss === undefined ? {} : { filterTailLoss: filter.tailLoss }),
+          }
+        : {}),
       ...(linearBoundary ? { linearBoundary: 1 } : {}),
     },
     inputs: linear ? {} : { A: meter.inputs.A! },

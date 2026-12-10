@@ -8,7 +8,13 @@ import {
   networkNativeStepAllowed,
 } from './network-registry.js';
 import { isTeachingActuatorType } from './network-actuators.js';
-import { exactNetworkReferences, nullableNumber, parseNetworkProject, readPosition } from './network-project.js';
+import {
+  exactNetworkReferences,
+  nullableNumber,
+  parseNetworkProject,
+  readOpeningArea,
+  readPosition,
+} from './network-project.js';
 import { networkValvePositions } from './network-valve.js';
 import { limits, type Result } from './model.js';
 import type {
@@ -40,10 +46,7 @@ function control(r: ContractReader, value: unknown, field: string, project: Netw
   if (head.kind === 'opening-area') {
     r.object(value, field, ['componentId', 'kind', 'areaM2']);
     if (def?.control !== 'opening-area') r.fail('CONTROL_INVALID', field, '此实例没有可调节流控制。');
-    const maximum = c?.parameters.hydraulic?.maximumAreaM2 ?? 0;
-    const areaM2 = r.number(head.areaM2, `${field}/areaM2`, 0, maximum);
-    if (c?.typeId === 'manual-shutoff' && areaM2 !== 0 && areaM2 !== maximum)
-      r.fail('CONTROL_INVALID', field + '/areaM2', '截止阀仅支持全开或关闭。');
+    const areaM2 = readOpeningArea(r, head.areaM2, field + '/areaM2', c);
     return {
       componentId,
       kind: 'opening-area',

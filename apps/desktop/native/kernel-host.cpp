@@ -2,6 +2,7 @@
 #include "HopsanEssentials.h"
 #include "ComponentSystem.h"
 #include "Port.h"
+#include "hydraulic-stop-record.hpp"
 #include <iostream>
 #include <sstream>
 #include <map>
@@ -22,18 +23,29 @@ static void writeJsonString(const std::string &value) {
     std::cout << '"';
 }
 
-// Only a finite, explicitly classified pressure-floor event may be omitted
-// from an already full detail list without changing its recovery decision.
-static bool isFinitePressureFloor(const std::string &message) {
-    const std::string marker = " : HYD_PRESSURE ";
-    const auto start = message.find(marker);
-    if (start == std::string::npos) return false;
-    std::istringstream fields(message.substr(start + marker.size()));
-    std::string port, reason, trailing;
-    double pressure = 0;
-    return (fields >> port >> reason >> pressure) && reason == "below_floor" &&
-        std::isfinite(pressure) && pressure <= 0 && !(fields >> trailing);
-}
+struct NativeStopDetail {
+    HydraulicStopRecord record;
+    std::string message;
+    bool typed = false;
+    bool pressureFloor() const { return typed && record.reason == "below_floor"; }
+    void write() const {
+        if (!typed) {
+            std::cout << "{\"kind\":\"message\",\"message\":";
+            writeJsonString(message);
+        } else {
+            const bool inventory = record.reason == "exhausted";
+            std::cout << "{\"kind\":" << (inventory ? "\"inventory\"" : "\"pressure\"") << ",\"component\":";
+            writeJsonString(record.component);
+            std::cout << ",\"port\":";
+            writeJsonString(record.port);
+            std::cout << ",\"timeS\":" << record.timeS << ",\"reason\":";
+            writeJsonString(record.reason);
+            if (inventory) std::cout << ",\"deficitM3\":" << record.value << ",\"capacityM3\":" << record.capacityM3;
+            else if (pressureFloor()) std::cout << ",\"pressurePa\":" << record.value;
+        }
+        std::cout << '}';
+    }
+};
 
 int main(int argc, char **argv) {
     HopsanEssentials core;
@@ -47,21 +59,28 @@ int main(int argc, char **argv) {
     bool initialized = false;
     double nativeStep = 0, acceptedTime = 0, observedTime = 0;
     unsigned long long nativeSteps = 0;
-    std::vector<std::string> failureDetails;
+    std::vector<NativeStopDetail> failureDetails;
     auto messages = [&]() {
         HString message, type, tag;
         bool error = false;
         while(core.checkMessage()) {
             core.getMessage(message, type, tag);
             if(type=="error" || type=="fatal") error=true;
-            std::cerr << type.c_str() << ": " << message.c_str() << std::endl;
+            const std::string messageTag = tag.c_str();
+            const bool portStop = messageTag.find("Deatalos.PortStop.") == 0;
+            std::cerr << type.c_str() << ": " << message.c_str();
+            if (portStop) std::cerr << " [" << messageTag << ']';
+            std::cerr << std::endl;
             const std::string detail = message.c_str();
             const auto stopped = detail.find("Simulation was stopped at t=");
-            if (type=="error" || type=="fatal" ||
+            if (portStop || type=="error" || type=="fatal" ||
                 (stopped != std::string::npos && detail.find(" : ", stopped) != std::string::npos)) {
-                if (failureDetails.size() < 8) failureDetails.push_back(detail.substr(0, 512));
-                else if (type=="error" || type=="fatal" || !isFinitePressureFloor(detail))
-                    failureDetails.back() = detail.substr(0, 512);
+                NativeStopDetail event;
+                event.typed = portStop && type=="info" && event.record.decode(messageTag);
+                if (!event.typed) event.message = detail.substr(0, 512);
+                if (failureDetails.size() < 8) failureDetails.push_back(event);
+                // Never drop mixed failures behind a full page of recoverable pressure floors.
+                else if (!event.pressureFloor()) failureDetails.back() = event;
             }
         }
         return error;
@@ -236,7 +255,7 @@ int main(int argc, char **argv) {
                 std::cout << ",\"details\":[";
                 for (size_t i=0; i<failureDetails.size(); ++i) {
                     if (i) std::cout << ',';
-                    writeJsonString(failureDetails[i]);
+                    failureDetails[i].write();
                 }
                 std::cout << ']';
             }

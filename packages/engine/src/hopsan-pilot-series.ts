@@ -3,7 +3,7 @@ import { filterResistance, nativeId, parameter } from './hopsan-components.js';
 import type { MappingPlan, NativeComponent, NativePort, Terminal } from './hopsan-types.js';
 import { portKey, type ConnectionGraph, type GraphPort, type IdealNet } from './network-graph.js';
 
-interface PilotSeriesJunction {
+export interface PilotSeriesJunction {
   readonly valveKey: string;
   readonly checkKey: string;
   readonly readback: NativePort;
@@ -41,7 +41,9 @@ function coupleLockPair(
   const mapped = components[valveIndex];
   if (
     mapped?.type !== 'HydraulicTeachingManifold4' ||
-    mapped.constants.lineRT || mapped.constants.meterGainT || mapped.constants.returnFilterR ||
+    mapped.constants.lineRT ||
+    mapped.constants.meterGainT ||
+    mapped.constants.returnFilterR ||
     mapped.constants.lineRA ||
     mapped.constants.lineRB ||
     mapped.constants.meterGainA ||
@@ -225,8 +227,8 @@ export function couplePilotSeries(
   const byId = new Map(graph.project.design.components.map((component) => [component.id, component]));
   // An unloaded pressure tap draws no fluid and cannot split a two-terminal
   // junction. Keep dead ends intact so their actual sensing line is mapped.
-  const fluidNets = graph.nets.map(net => {
-    const flowing = net.terminals.filter(p => !isPressureObserver(p));
+  const fluidNets = graph.nets.map((net) => {
+    const flowing = net.terminals.filter((p) => !isPressureObserver(p));
     return flowing.length >= 2 && flowing.length < net.terminals.length ? { ...net, terminals: flowing } : net;
   });
   const netByPort = new Map(fluidNets.flatMap((net) => net.terminals.map((port) => [port.key, net] as const)));
@@ -244,28 +246,45 @@ export function couplePilotSeries(
     components.splice(components.indexOf(removed), 1);
     terminals.set(side.key, { category: 'Q', ref: inner, pressurePa: null });
     terminals.set(near, { category: 'Q', ref: inner, pressurePa: null });
-    if (terminals.get(far)?.category === 'C') replaceStoredCore(far,outer);
+    if (terminals.get(far)?.category === 'C') replaceStoredCore(far, outer);
     else terminals.set(far, { category: 'Q', ref: outer, pressurePa: null });
     junctions.set(net.id, {
-      valveKey: side.key, checkKey: near, readback: inner,
+      valveKey: side.key,
+      checkKey: near,
+      readback: inner,
       ...(pressureSourceKey ? { pressureSourceKey } : {}),
       ...(pressureSignal ? { pressureSignal } : {}),
     });
   }
-  function workLine(near: string, far: string, allowReturnLead=false) {
+  function workLine(near: string, far: string, allowReturnLead = false) {
     const net = netByPort.get(near),
       loadNet = netByPort.get(far);
     if (net?.terminals.length !== 2 || !loadNet) return;
     const side = net.terminals.find((p) => p.key !== near),
       load = loadNet.terminals.find((p) => p.key !== far);
     const valve = side && byId.get(side.ownerId);
-    const line=load?.kind==='pipe' && allowReturnLead && side?.portId==='T' && loadNet.terminals.length===2 && terminals.get(far)?.category==='Q'
-      ? graph.hydraulicConnections.find(e=>e.kind==='pipe' && e.id===load.ownerId && e.oilStorage!=='geometry') : undefined;
-    const lineFar=line && load ? 'e:'+line.id+':'+(load.portId==='A'?'B':'A') : undefined;
-    const pipe=line && components.find(c=>c.id===nativeId('pipe',line.id));
-    const lead=lineFar && pipe?.inputs.Kc && load && netByPort.get(lineFar)?.terminals.some(p=>terminals.get(p.key)?.category==='boundary')
-      ? {end:load, far:lineFar, model:pipe, resistance:1/pipe.inputs.Kc, net:loadNet} : undefined;
-    const storedEnd = load?.kind==='pipe' && graph.hydraulicConnections.some(e=>e.id===load.ownerId && e.kind==='pipe' && e.oilStorage==='geometry');
+    const line =
+      load?.kind === 'pipe' &&
+      allowReturnLead &&
+      side?.portId === 'T' &&
+      loadNet.terminals.length === 2 &&
+      terminals.get(far)?.category === 'Q'
+        ? graph.hydraulicConnections.find(
+            (e) => e.kind === 'pipe' && e.id === load.ownerId && e.oilStorage !== 'geometry',
+          )
+        : undefined;
+    const lineFar = line && load ? 'e:' + line.id + ':' + (load.portId === 'A' ? 'B' : 'A') : undefined;
+    const pipe = line && components.find((c) => c.id === nativeId('pipe', line.id));
+    const lead =
+      lineFar &&
+      pipe?.inputs.Kc &&
+      load &&
+      netByPort.get(lineFar)?.terminals.some((p) => terminals.get(p.key)?.category === 'boundary')
+        ? { end: load, far: lineFar, model: pipe, resistance: 1 / pipe.inputs.Kc, net: loadNet }
+        : undefined;
+    const storedEnd =
+      load?.kind === 'pipe' &&
+      graph.hydraulicConnections.some((e) => e.id === load.ownerId && e.kind === 'pipe' && e.oilStorage === 'geometry');
     if (
       !side ||
       !load ||
@@ -276,9 +295,17 @@ export function couplePilotSeries(
       !supportsSeriesSpool(valve) ||
       !['A', 'B', 'T'].includes(side.portId) ||
       valve.portOilVolumesM3?.[side.portId] !== undefined ||
-      !(storedEnd || lead || (side.portId === 'T' ? loadNet.terminals.some(p => terminals.get(p.key)?.category === 'boundary') :
-        loadNet.terminals.length === 2 && ['A','B'].includes(load.portId) &&
-        ['cylinder','cushioned-cylinder','cushioned-double-rod-cylinder'].includes(byId.get(load.ownerId)?.typeId ?? '')))
+      !(
+        storedEnd ||
+        lead ||
+        (side.portId === 'T'
+          ? loadNet.terminals.some((p) => terminals.get(p.key)?.category === 'boundary')
+          : loadNet.terminals.length === 2 &&
+            ['A', 'B'].includes(load.portId) &&
+            ['cylinder', 'cushioned-cylinder', 'cushioned-double-rod-cylinder'].includes(
+              byId.get(load.ownerId)?.typeId ?? '',
+            ))
+      )
     )
       return;
     const i = components.findIndex((c) => c.id === nativeId('c', valve.id)),
@@ -352,25 +379,38 @@ export function couplePilotSeries(
       const pipe = components.find((c) => c.id === nativeId('pipe', edge.id));
       if (!pipe?.inputs.Kc) break;
       const endNet = netByPort.get(key);
-      const endPort = endNet?.terminals.find(p => p.kind === 'component');
+      const endPort = endNet?.terminals.find((p) => p.kind === 'component');
       const terminal = endPort && terminals.get(endPort.key);
       const device = endPort && byId.get(endPort.ownerId);
-      if (endNet?.terminals.length === 2 && endPort && device && terminal?.category === 'Q' &&
-          device.portOilVolumesM3?.[endPort.portId] === undefined && terminal.ref?.component === nativeId('c', device.id)) {
+      if (
+        endNet?.terminals.length === 2 &&
+        endPort &&
+        device &&
+        terminal?.category === 'Q' &&
+        device.portOilVolumesM3?.[endPort.portId] === undefined &&
+        terminal.ref?.component === nativeId('c', device.id)
+      ) {
         const outer = terminal.ref;
-        const index = components.findIndex(c => c.id === outer.component);
+        const index = components.findIndex((c) => c.id === outer.component);
         const model = components[index];
-        const measuring = model?.type === 'HydraulicTeachingPressureSwitch' ||
-          model?.type === 'HydraulicTeachingDifferentialGauge';
-        const inlet = model && ['HydraulicTeachingShuttle','HydraulicTeachingTwoPressure'].includes(model.type) &&
-          ['A','B'].includes(endPort.portId);
+        const measuring =
+          model?.type === 'HydraulicTeachingPressureSwitch' || model?.type === 'HydraulicTeachingDifferentialGauge';
+        const inlet =
+          model &&
+          ['HydraulicTeachingShuttle', 'HydraulicTeachingTwoPressure'].includes(model.type) &&
+          ['A', 'B'].includes(endPort.portId);
         if (model && (measuring || inlet)) {
           // A blocked measuring port has q=0 and dp=0. A logic inlet can
           // carry load flow: its seat and this pipe share the same q.
           const inner = inlet ? { component: model.id, port: 'Face' + endPort.portId } : outer;
-          if (inlet) components[index] = { ...model, constants: {
-            ...model.constants, ['lineR' + endPort.portId]: 1 / pipe.inputs.Kc,
-          } };
+          if (inlet)
+            components[index] = {
+              ...model,
+              constants: {
+                ...model.constants,
+                ['lineR' + endPort.portId]: 1 / pipe.inputs.Kc,
+              },
+            };
           bindSeries(endNet, endPort, key, far, inner, outer, pipe, measuring ? far : undefined);
           break;
         }
@@ -386,47 +426,64 @@ export function couplePilotSeries(
   // Condense passive series losses on the same supported two-port spool paths.
   // Keep the controllable opening and both pressure faces in the compiled model.
   for (const part of byId.values()) {
-    if (!['flow-meter','manual-shutoff','throttle','return-filter','check-valve'].includes(part.typeId)) continue;
-    const model = components.find(c => c.id === nativeId('c',part.id));
+    if (!['flow-meter', 'manual-shutoff', 'throttle', 'return-filter', 'check-valve'].includes(part.typeId)) continue;
+    const model = components.find((c) => c.id === nativeId('c', part.id));
     if (!model) continue;
-    for (const end of ['A','B']) {
-      const key=portKey(part.id,end), far=portKey(part.id,end==='A'?'B':'A');
+    for (const end of ['A', 'B']) {
+      const key = portKey(part.id, end),
+        far = portKey(part.id, end === 'A' ? 'B' : 'A');
       if (terminals.get(key)?.category !== 'Q') continue;
-      const branch=workLine(key,far,true);
+      const branch = workLine(key, far, true);
       if (!branch) continue;
-      const {net,side,i,spool,inner,outer}=branch;
-      if (part.typeId==='return-filter' && side.portId==='T') continue;
-      const constants={...spool.constants}, inputs={...spool.inputs};
-      if(part.typeId==='check-valve'){
-        const v=model.inputs;
-        if(side.portId!=='T' || model.type!=='HydraulicTeachingRestriction' || v.Abase!==0 ||
-           v.Areverse!==0 || !(v.Aforward!>0) || v.pForward===undefined) continue;
-        constants.returnCheckDirection=end==='A'?1:-1;
-        constants.returnCheckCrack=v.pForward;
-        constants.returnCheckInitial=initialPressurePa;
-        constants.meterGainT=v.Cq!*Math.sqrt(2/v.rho!);
-        inputs.meterT=v.Aforward!;
-      } else if (model.type==='HydraulicLaminarOrifice') constants['lineR'+side.portId]=1/model.inputs.Kc!;
-      else if (part.typeId==='return-filter') {
-        constants['meterGain'+side.portId]=1/Math.sqrt(filterResistance(part));
-        inputs['meter'+side.portId]=1;
+      const { net, side, i, spool, inner, outer } = branch;
+      if (part.typeId === 'return-filter' && side.portId === 'T') continue;
+      const constants = { ...spool.constants },
+        inputs = { ...spool.inputs };
+      if (part.typeId === 'check-valve') {
+        const v = model.inputs;
+        if (
+          side.portId !== 'T' ||
+          model.type !== 'HydraulicTeachingRestriction' ||
+          v.Abase !== 0 ||
+          v.Areverse !== 0 ||
+          !(v.Aforward! > 0) ||
+          v.pForward === undefined
+        )
+          continue;
+        constants.returnCheckDirection = end === 'A' ? 1 : -1;
+        constants.returnCheckCrack = v.pForward;
+        constants.returnCheckInitial = initialPressurePa;
+        constants.meterGainT = v.Cq! * Math.sqrt(2 / v.rho!);
+        inputs.meterT = v.Aforward!;
+      } else if (model.type === 'HydraulicLaminarOrifice') constants['lineR' + side.portId] = 1 / model.inputs.Kc!;
+      else if (part.typeId === 'return-filter') {
+        constants['meterGain' + side.portId] = 1 / Math.sqrt(filterResistance(part));
+        inputs['meter' + side.portId] = 1;
       } else {
-        const control=controls.findIndex(c=>c.ref.component===model.id && c.ref.port==='A');
-        if (model.type!=='HydraulicTurbulentOrifice' || control<0) continue;
-        constants['meterGain'+side.portId]=model.inputs.C_q!*Math.sqrt(2/model.inputs.rho!);
-        inputs['meter'+side.portId]=model.inputs.A!;
-        controls[control]={...controls[control]!,ref:{component:spool.id,port:'meter'+side.portId}};
+        const control = controls.findIndex((c) => c.ref.component === model.id && c.ref.port === 'A');
+        if (model.type !== 'HydraulicTurbulentOrifice' || control < 0) continue;
+        constants['meterGain' + side.portId] = model.inputs.C_q! * Math.sqrt(2 / model.inputs.rho!);
+        inputs['meter' + side.portId] = model.inputs.A!;
+        controls[control] = { ...controls[control]!, ref: { component: spool.id, port: 'meter' + side.portId } };
       }
-      const lead=branch.lead;
-      if(lead){
-        if(part.typeId==='flow-meter')continue; // two distinct linear loss faces
-        constants.lineRT=lead.resistance;
+      const lead = branch.lead;
+      if (lead) {
+        if (part.typeId === 'flow-meter') continue; // two distinct linear loss faces
+        constants.lineRT = lead.resistance;
       }
-      components[i]={...spool,constants,inputs};
-      bindSeries(net,side,key,far,inner,outer,model);
-      if(lead){
-        const meterEnd=lead.net.terminals.find(p=>p.key===far)!;
-        bindSeries(lead.net,meterEnd,lead.end.key,lead.far,{component:spool.id,port:'FaceReturnLine'},outer,lead.model);
+      components[i] = { ...spool, constants, inputs };
+      bindSeries(net, side, key, far, inner, outer, model);
+      if (lead) {
+        const meterEnd = lead.net.terminals.find((p) => p.key === far)!;
+        bindSeries(
+          lead.net,
+          meterEnd,
+          lead.end.key,
+          lead.far,
+          { component: spool.id, port: 'FaceReturnLine' },
+          outer,
+          lead.model,
+        );
       }
       break;
     }
@@ -474,15 +531,21 @@ export function couplePilotSeries(
         tank = netByPort.get(far);
       const fluidPorts = net?.terminals.filter((port) => !isPressureObserver(port));
       const peer = fluidPorts?.find((port) => port.key !== key);
-      if (!net || fluidPorts?.length !== 2 || !peer ||
-        !tank?.terminals.some((p) => terminals.get(p.key)?.category === 'boundary')) continue;
+      if (
+        !net ||
+        fluidPorts?.length !== 2 ||
+        !peer ||
+        !tank?.terminals.some((p) => terminals.get(p.key)?.category === 'boundary')
+      )
+        continue;
       const cutoff = byId.get(peer.ownerId);
-      const meter = cutoff?.typeId === 'manual-shutoff' && !Object.keys(cutoff.portOilVolumesM3 ?? {}).length
-        ? components.find((c) => c.id === nativeId('c', cutoff.id) && c.type === 'HydraulicTurbulentOrifice')
-        : undefined;
+      const meter =
+        cutoff?.typeId === 'manual-shutoff' && !Object.keys(cutoff.portOilVolumesM3 ?? {}).length
+          ? components.find((c) => c.id === nativeId('c', cutoff.id) && c.type === 'HydraulicTurbulentOrifice')
+          : undefined;
       const meterUpKey = meter && portKey(peer.ownerId, peer.portId === 'A' ? 'B' : 'A');
       const valveNet = meterUpKey ? netByPort.get(meterUpKey) : net;
-      const valvePorts = valveNet === net ? fluidPorts : valveNet?.terminals.filter(p => !isPressureObserver(p));
+      const valvePorts = valveNet === net ? fluidPorts : valveNet?.terminals.filter((p) => !isPressureObserver(p));
       const side = valvePorts?.find(
         (p) => p.kind === 'component' && p.portId === 'T' && byId.get(p.ownerId)?.typeId === 'valve',
       );
@@ -499,8 +562,14 @@ export function couplePilotSeries(
       const i = components.findIndex((c) => c.id === nativeId('c', valve.id)),
         spool = components[i];
       const element = components.find((c) => c.id === nativeId('c', filter.id));
-      if (spool?.type !== 'HydraulicTeachingManifold4' || !element ||
-          spool.constants.returnFilterR || spool.constants.meterGainT || spool.constants.lineRT) continue;
+      if (
+        spool?.type !== 'HydraulicTeachingManifold4' ||
+        !element ||
+        spool.constants.returnFilterR ||
+        spool.constants.meterGainT ||
+        spool.constants.lineRT
+      )
+        continue;
 
       const resistance = filterResistance(filter);
       const constants = { ...spool.constants, returnFilterR: resistance };
@@ -508,9 +577,15 @@ export function couplePilotSeries(
       const outer = { component: spool.id, port: 'T' };
       const face = { component: spool.id, port: 'FaceT' };
       if (meter && meterUpKey) {
-        const control = controls.findIndex(c => c.ref.component === meter.id && c.ref.port === 'A');
-        if (control < 0 || !meter.inputs.C_q || !meter.inputs.rho ||
-            terminals.get(peer.key)?.category !== 'Q' || terminals.get(meterUpKey)?.category !== 'Q') continue;
+        const control = controls.findIndex((c) => c.ref.component === meter.id && c.ref.port === 'A');
+        if (
+          control < 0 ||
+          !meter.inputs.C_q ||
+          !meter.inputs.rho ||
+          terminals.get(peer.key)?.category !== 'Q' ||
+          terminals.get(meterUpKey)?.category !== 'Q'
+        )
+          continue;
         const mid = { component: spool.id, port: 'FaceReturnLine' };
         Object.assign(constants, { meterGainT: meter.inputs.C_q * Math.sqrt(2 / meter.inputs.rho) });
         inputs.meterT = meter.inputs.A!;
@@ -521,17 +596,7 @@ export function couplePilotSeries(
         break;
       }
       components[i] = { ...spool, constants };
-      bindSeries(
-        net,
-        side,
-        key,
-        far,
-        face,
-        outer,
-        element,
-        undefined,
-        'returnFacePressure',
-      );
+      bindSeries(net, side, key, far, face, outer, element, undefined, 'returnFacePressure');
       break;
     }
   }
@@ -565,14 +630,20 @@ export function couplePilotSeries(
     const otherWork = valvePort.portId === 'A' ? 'B' : 'A';
     if (!load || !loadNet || !pilotNet) continue;
     const oppositeChamber = hasPort(pilotNet, load.ownerId, load.portId === 'A' ? 'B' : 'A');
-    const crossPilot = loadNet.terminals.length === 2 && hasPort(pilotNet,valve.id,otherWork) &&
-      (oppositeChamber || pilotNet.terminals.some(p=>byId.get(p.ownerId)?.typeId==='one-way-throttle'));
+    const crossPilot =
+      loadNet.terminals.length === 2 &&
+      hasPort(pilotNet, valve.id, otherWork) &&
+      (oppositeChamber || pilotNet.terminals.some((p) => byId.get(p.ownerId)?.typeId === 'one-way-throttle'));
     // The other spool port may share the check outlet instead. A pilot on the
     // isolated chamber senses it without supplying oil. The blocked spool/check
     // inlet still has zero inventory and carries no flow in center.
-    const sharedOutlet = loadNet.terminals.length === 3 && hasPort(loadNet,valve.id,otherWork) &&
-      oppositeChamber && pilotNet.terminals.length === 2 && terminals.get(portKey(check.id,'X'))?.category === 'Q' &&
-      terminals.get(portKey(check.id,'B'))?.category === 'Q';
+    const sharedOutlet =
+      loadNet.terminals.length === 3 &&
+      hasPort(loadNet, valve.id, otherWork) &&
+      oppositeChamber &&
+      pilotNet.terminals.length === 2 &&
+      terminals.get(portKey(check.id, 'X'))?.category === 'Q' &&
+      terminals.get(portKey(check.id, 'B'))?.category === 'Q';
     if (!crossPilot && !sharedOutlet) continue;
 
     const valveIndex = components.findIndex((component) => component.id === nativeId('c', valve.id));
@@ -580,7 +651,9 @@ export function couplePilotSeries(
     const mappedValve = components[valveIndex];
     if (
       mappedValve?.type !== 'HydraulicTeachingManifold4' ||
-      mappedValve.constants.lineRT || mappedValve.constants.meterGainT || mappedValve.constants.returnFilterR ||
+      mappedValve.constants.lineRT ||
+      mappedValve.constants.meterGainT ||
+      mappedValve.constants.returnFilterR ||
       mappedValve.constants.lineRA ||
       mappedValve.constants.lineRB ||
       mappedValve.constants.meterGainA ||

@@ -3,7 +3,13 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import type { MappingOptions, MappingPlan, NativePort } from '@hyd/engine' with { 'resolution-mode': 'import' };
 import type { KernelCursor, KernelPort, KernelRequest } from '@hyd/application' with { 'resolution-mode': 'import' };
-import type { Result, NetworkProject, NetworkIdentity } from '@hyd/domain' with { 'resolution-mode': 'import' };
+import type {
+  KernelExecutionFailure,
+  KernelExecutionResult,
+  NetworkIdentity,
+  NetworkProject,
+  Result,
+} from '@hyd/domain' with { 'resolution-mode': 'import' };
 import {
   NativeChannel,
   NativeFault,
@@ -55,7 +61,7 @@ function nativeRejection(
   lastTimeS: number | undefined,
   plan: MappingPlan,
   nativeComponentId: (id: string) => string,
-): Extract<Result<never>, { readonly ok: false }> {
+): KernelExecutionFailure {
   const operation = request.kind === 'advance' ? '推进' : request.kind === 'control' ? '控制' : '初始化';
   const clock =
     `请求${operation}至 ${request.identity.timeS.toFixed(6)} s，` +
@@ -65,32 +71,22 @@ function nativeRejection(
   if (!cause.details.length) {
     return failure(cause.code, `${cause.message}（${clock}）。内核未返回具体故障位置。`);
   }
-  const lowPressureOnly = cause.details.every((detail) => {
-    const match =
-      /^(?:Info: )?In \S+;\s+Simulation was stopped at t=[\d.eE+-]+\s*:\s*HYD_PRESSURE [A-Za-z][A-Za-z0-9]* below_floor (\S+)(?: \S+)?$/.exec(
-        detail,
-      );
-    return match && Number.isFinite(Number(match[1])) && Number(match[1]) <= 0;
-  });
   return {
     ok: false,
-    ...(lowPressureOnly ? { lowPressureOnly: true } : {}),
+    ...(cause.lowPressureOnly ? { lowPressureOnly: true } : {}),
     diagnostics: cause.details.flatMap((detail) => {
-      const stopped = /^(?:Info: )?In (\S+);\s+Simulation was stopped at t=([\d.eE+-]+)\s*:\s*(.+)$/.exec(detail);
-      const componentIndex = stopped
-        ? project.design.components.findIndex((component) => nativeComponentId(component.id) === stopped[1])
+      const { component, timeS } = detail;
+      const componentIndex = component
+        ? project.design.components.findIndex((item) => nativeComponentId(item.id) === component)
         : -1;
       const field = componentIndex >= 0 ? `/design/components/${componentIndex}` : '/kernel';
-      const nativeObject = componentIndex < 0 && stopped ? `内核对象 ${stopped[1]}，` : '';
-      const timeS = stopped ? Number(stopped[2]) : NaN;
-      const when = Number.isFinite(timeS) ? `停机时刻 ${timeS.toFixed(9)} s，${clock}。` : `${clock}。`;
-      const inventory = /^HYD_INVENTORY (A|B|H) exhausted (\S+) (\S+)$/.exec(stopped?.[3] ?? '');
-      if (inventory && stopped) {
-        const deficit = Number(inventory[2]),
-          capacity = Number(inventory[3]);
-        const chamberPort = inventory[1] === 'H' ? 'cavity' : 'cavity' + inventory[1];
+      const nativeObject = componentIndex < 0 && component ? `内核对象 ${component}，` : '';
+      const when = timeS !== undefined ? `停机时刻 ${timeS.toFixed(9)} s，${clock}。` : `${clock}。`;
+      if (detail.kind === 'inventory') {
+        const { deficitM3: deficit, capacityM3: capacity } = detail;
+        const chamberPort = detail.port === 'H' ? 'cavity' : 'cavity' + detail.port;
         const bindings = plan.ports.filter(
-          (p) => p.ownsCavity && p.cavity?.component === stopped[1] && p.cavity?.port === chamberPort,
+          (p) => p.ownsCavity && p.cavity?.component === detail.component && p.cavity?.port === chamberPort,
         );
         const terminals = plan.graph.nets.flatMap((n) => n.terminals);
         const owners = bindings.flatMap((p) => {
@@ -102,7 +98,7 @@ function nativeRejection(
               : '/design/components/' + project.design.components.findIndex((c) => c.id === t.ownerId);
           return [{ field: field + '/' + t.portId, port: t.portId, share: p.cavityShare ?? 1 }];
         });
-        if (!owners.length) owners.push({ field, port: inventory[1] ?? 'H', share: 1 });
+        if (!owners.length) owners.push({ field, port: detail.port, share: 1 });
         return owners.flatMap(
           ({ field, port, share }) =>
             failure(
@@ -113,13 +109,14 @@ function nativeRejection(
         );
       }
       if (
-        stopped &&
+        detail.kind === 'message' &&
+        component &&
         [
           'Motor cavity outside declared fixed-volume inventory domain',
           'Teaching oil storage outside finite liquid/cavity domain',
-        ].includes(stopped[3] ?? '')
+        ].includes(detail.message)
       ) {
-        const owners = plan.integratedPorts.filter((port) => port.storage.component === stopped[1]);
+        const owners = plan.integratedPorts.filter((port) => port.storage.component === component);
         if (owners.length)
           return owners.flatMap((port) => {
             const index = project.design.components.findIndex((component) => component.id === port.componentId);
@@ -134,16 +131,12 @@ function nativeRejection(
             ).diagnostics;
           });
       }
-      const pressure =
-        /^HYD_PRESSURE ([A-Za-z][A-Za-z0-9]*) (below_floor|above_limit|nonfinite) (\S+)(?: (\S+))?$/.exec(
-          stopped?.[3] ?? '',
-        );
-      if (!pressure) {
+      if (detail.kind === 'message') {
         const intensifier =
           componentIndex >= 0 && project.design.components[componentIndex]?.typeId === 'pressure-intensifier';
         return failure(
           'NATIVE_SIMULATION_STOPPED',
-          `${nativeObject}${when} 内核原因：${nativeReasonText(stopped?.[3] ?? detail)}`,
+          `${nativeObject}${when} 内核原因：${nativeReasonText(detail.message)}`,
           {
             field,
             suggestion: intensifier
@@ -152,11 +145,11 @@ function nativeRejection(
           },
         ).diagnostics;
       }
-      const [, nativePort, reason, rawPressure, rawDifferential] = pressure;
+      const { port: nativePort, reason } = detail;
       const keys = new Set(
         plan.ports
           .filter((binding) =>
-            binding.diagnosticSources.some((ref) => ref.component === stopped?.[1] && ref.port === nativePort),
+            binding.diagnosticSources.some((ref) => ref.component === component && ref.port === nativePort),
           )
           .map((binding) => binding.key),
       );
@@ -168,23 +161,27 @@ function nativeRejection(
           ? project.design.components.findIndex((component) => component.id === terminal.ownerId)
           : componentIndex;
       const port = terminal?.portId ?? nativePort;
-      const location = terminal?.kind === 'pipe' ? `/design/connections/${terminal.ownerId}/${port}`
-        : ownerIndex >= 0 ? `/design/components/${ownerIndex}/${port}` : `${field}/${port}`;
-      const owner = terminal?.kind === 'pipe' ? `物理管路 ${terminal.ownerId} 的 `
-        : stopped?.[1]?.startsWith('workProtection_')
-        ? '内置冲击溢流补油阀 '
-        : ownerIndex >= 0
-          ? ''
-          : nativeObject;
-      const value = Number(reason === 'above_limit' ? rawDifferential : rawPressure);
-      const knownPressure = Number.isFinite(value);
+      const location =
+        terminal?.kind === 'pipe'
+          ? `/design/connections/${terminal.ownerId}/${port}`
+          : ownerIndex >= 0
+            ? `/design/components/${ownerIndex}/${port}`
+            : `${field}/${port}`;
+      const owner =
+        terminal?.kind === 'pipe'
+          ? `物理管路 ${terminal.ownerId} 的 `
+          : component?.startsWith('workProtection_')
+            ? '内置冲击溢流补油阀 '
+            : ownerIndex >= 0
+              ? ''
+              : nativeObject;
       const causeText =
-        reason === 'below_floor' && knownPressure
-          ? value === 0
+        reason === 'below_floor'
+          ? detail.pressurePa === 0
             ? '计算压力达到模型压力下限 0 Pa'
-            : `计算压力 ${value.toPrecision(7)} Pa，低于模型压力下限 0 Pa`
-          : reason === 'above_limit' && knownPressure
-            ? `工作压差 ${(value / 1e6).toPrecision(7)} MPa，超出模型上限 70 MPa`
+            : `计算压力 ${detail.pressurePa.toPrecision(7)} Pa，低于模型压力下限 0 Pa`
+          : reason === 'above_limit'
+            ? `工作压差 ${(detail.differentialPa / 1e6).toPrecision(7)} MPa，超出模型上限 70 MPa`
             : '计算得到非有限的压力或流量';
       return failure('NATIVE_PORT_PRESSURE_REJECTED', `${owner}${port} 口${causeText}。${when}`, {
         field: location,
@@ -359,7 +356,7 @@ export class HopsanBackend implements KernelPort {
       return { ok: false, diagnostics };
     }
   }
-  async execute(request: KernelRequest): Promise<Result<unknown>> {
+  async execute(request: KernelRequest): Promise<KernelExecutionResult<unknown>> {
     if (this.#close) return failure('BACKEND_CLOSED', '运行已释放。');
     if (this.#busy) return failure('BACKEND_BUSY', '原生操作已在执行。');
     this.#busy = true;

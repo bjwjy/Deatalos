@@ -84,7 +84,8 @@ for (const file of await readdir(path.join(root, 'apps/desktop/dist'))) {
 }
 // Published workbench modules are copied from the same explicit registry used by the protocol.
 const { rendererResources } = await import('../../apps/desktop/dist/renderer-resources.cjs');
-const workbenchModules = [...rendererResources().keys()]
+const resources = rendererResources();
+const workbenchModules = [...resources.keys()]
   .filter((url) => /^\/[^/]+\.mjs$/.test(url) && url !== '/diagram.mjs')
   .map((url) => url.slice(1));
 for (const file of workbenchModules) {
@@ -94,21 +95,11 @@ for (const file of workbenchModules) {
   );
   await writeFile(path.join(output, file), code);
 }
-for (const css of [
-  'network-workspace.css',
-  'network-buttons.css',
-  'network-v13-main.css',
-  'network-v13-planet.css',
-  'network-v13-top.css',
-  'network-v13-press.css',
-  'network-v13-run.css',
-  'network-v13-save.css',
-  'network-v13-dialogs.css',
-  'network-teaching-demo.css',
-  'network-v13-compat.css',
-  'network-v13-shortcuts.css',
-])
-  await copyFile(path.join(source, css), path.join(output, css));
+for (const [url, mime] of resources) {
+  if (!mime.startsWith('text/css')) continue;
+  const file = url.slice(1);
+  await copyFile(path.join(source, file), path.join(output, file));
+}
 let networkTemplate = await readFile(path.join(source, 'network.template.html'), 'utf8');
 // Inline the pre-rendered glass materials under the workbench's data-only image policy.
 for (const theme of ['silver', 'oat', 'coral']) {
@@ -167,7 +158,7 @@ const { offlineCurveTemplate } = await import('../../apps/workbench/dist/offline
 await writeFile(path.join(root, 'apps/desktop/dist/offline-curve-template.html'), offlineCurveTemplate());
 
 // Compilation cannot prove the browser can load public re-exports and worker dependencies.
-const resourceGraph = await checkRendererResourceGraph(output, rendererResources());
+const resourceGraph = await checkRendererResourceGraph(output, resources);
 if (resourceGraph.issues.length) throw new Error('Renderer resource graph failed:\n' + resourceGraph.issues.join('\n'));
 console.log('Renderer resource graph: ' + JSON.stringify(resourceGraph));
 console.log('Built strict desktop host and legacy-compatible renderer.');

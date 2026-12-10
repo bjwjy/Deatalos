@@ -3,6 +3,7 @@ export type { SizingRequirements, Sizing } from './cylinder-sizing.js';
 export { networkResultView, displayNetworkQuantity } from './network-results.js';
 export type { NetworkResultView, ResultQuantity, ResultValue } from './network-results.js';
 
+export { inferDutyValvePositions } from './network-duty-valve-inference.js';
 export { networkResultAdapterTypes } from './network-results.js';
 export { planNetworkSizing } from './network-sizing.js';
 export type { NetworkSizingRequest, NetworkSizingPlan, SizingChange } from './network-sizing.js';
@@ -11,9 +12,13 @@ export type { CalculationRecord, CalculationStep, CalculationInput } from './net
 export {
   planNetworkDuty,
   checkNetworkDuty,
+  dutyPumpEfficiencyDiagnostic,
+  dutyTargetPumpDiagnostic,
+  dutyValvePositionDiagnostic,
   parseNetworkDutyRequest,
   parseNetworkDutyPhases,
   parseNetworkDutyReportRequest,
+  incompleteDutyPhase,
   reviewNetworkDuty,
   isDutySupplyDemand,
 } from './network-duty.js';
@@ -64,8 +69,8 @@ export type {
   NetworkGoalPlan,
   NetworkGoalSelection,
 } from './network-goal.js';
-export { planIndependentNetworkGoal } from './network-goal-groups.js';
-export type { IndependentGoalGroup, IndependentGoalPlan } from './network-goal-groups.js';
+export { classifyIndependentGoalInputs, planIndependentNetworkGoal } from './network-goal-groups.js';
+export type { IndependentGoalGroup, IndependentGoalInput, IndependentGoalPlan } from './network-goal-groups.js';
 export { planCombinedNetworkGoal } from './network-goal-combined.js';
 export type { CombinedGoalPlan } from './network-goal-combined.js';
 export { networkSelectionPolicy } from './network-selection-policy.js';

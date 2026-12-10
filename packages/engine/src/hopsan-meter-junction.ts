@@ -53,7 +53,7 @@ export function coupleFixedHeadMeters(
       compliance: net === undefined ? node.inputs.V! / node.inputs.Beta_e! : 0,
     };
     const inputs: Record<string, number> = {};
-    const commonFlow = net !== undefined && legs.every(leg => leg.meter);
+    const commonFlow = net !== undefined && legs.every((leg) => leg.meter);
     if (commonFlow) constants.commonFlow = 1;
     for (const [j, leg] of legs.entries()) {
       const n = String(j + 1),
@@ -77,8 +77,14 @@ export function coupleFixedHeadMeters(
       inputs['area' + n] = params[leg.key]!;
       controls[leg.control] = { ...controls[leg.control]!, ref: { component: node.id, port: 'area' + n } };
       if (commonFlow) {
-        const index = components.findIndex(c => c.id === leg.peer.id);
-        components[index] = { id: leg.peer.id, type: 'HydraulicTeachingSeriesMeterFace', inputs: {}, constants: {}, start: [] };
+        const index = components.findIndex((c) => c.id === leg.peer.id);
+        components[index] = {
+          id: leg.peer.id,
+          type: 'HydraulicTeachingSeriesMeterFace',
+          inputs: {},
+          constants: {},
+          start: [],
+        };
         connections.push([node.id, 'flow' + n, leg.peer.id, 'throughFlow']);
       } else connections.push([node.id, 'command' + n, leg.peer.id, leg.key]);
     }

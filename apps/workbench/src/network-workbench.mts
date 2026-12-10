@@ -46,6 +46,7 @@ import { createNetworkCanvas } from './network-canvas-controller.mjs';
 import { createNetworkFeedback } from './network-feedback.mjs';
 import { createNetworkProperties } from './network-properties.mjs';
 import { createNetworkShortcutParameters } from './network-shortcut-parameters.mjs';
+import { createParameterRefresh } from './network-parameter-context.mjs';
 import { createNetworkShortcutPanels } from './network-shortcut-panels.mjs';
 import { setupMouseGestures } from './network-mouse-gestures.mjs';
 import { setupNetworkRouteMenu } from './network-route-menu.mjs';
@@ -204,7 +205,18 @@ const editing = createNetworkEditing({
   toast,
   diagnostics: (items) => feedback.show(items),
 });
-const properties = createNetworkProperties({ editor: () => editor, canvas, feedback, mutate, render, toast });
+const properties = createNetworkProperties({
+  editor: () => editor,
+  canvas,
+  feedback,
+  mutate,
+  render,
+  toast,
+  fieldsAccepted(documentSessionId, componentId): void {
+    shortcutParameters.acceptFields(documentSessionId, componentId);
+  },
+});
+const parameterRefresh = createParameterRefresh();
 const shortcutParameters = createNetworkShortcutParameters({
   editor: () => editor,
   canvas,
@@ -350,6 +362,7 @@ const duty = createNetworkDuty({
   uid,
 });
 const shortcutPanels = createNetworkShortcutPanels({
+  dutyResult: () => sizing.shortcutResult,
   editor: () => editor,
   canvas,
   simulation,
@@ -623,8 +636,10 @@ function render() {
   probes.render();
   texts.render();
   results.renderStepOptions();
-  properties.render();
-  shortcutParameters.render();
+  const selection = canvas.selected;
+  const parameters = parameterRefresh(editor, selection?.kind === 'component' ? selection.id : undefined);
+  properties.render(parameters);
+  shortcutParameters.render(parameters);
   sizing.render();
   duty.render();
   layout.render();

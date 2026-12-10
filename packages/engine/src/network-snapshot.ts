@@ -12,6 +12,7 @@ import {
   requestNetworkControls,
   sampleMotorDisplacementCurve,
   type Diagnostic,
+  type KernelExecutionResult,
   type NetworkControl,
   type NetworkIdentity,
   type NetworkReading,
@@ -60,7 +61,7 @@ export function mappedSnapshot(
   input: unknown,
   expected: NetworkIdentity,
   applied: unknown,
-): Result<NetworkSnapshot> & { readonly lowPressureOnly?: true } {
+): KernelExecutionResult<NetworkSnapshot> {
   const safe = checkJson(input);
   if (!safe.ok) return safe;
   if (
@@ -160,9 +161,9 @@ export function mappedSnapshot(
       observePressure(p.key, p.chamberPressure, 'Value', true);
     }
     if (checkPressure) {
-      const anchoredAtFloor = p.zeroFlowReference && read(p.zeroFlowReference, 'Pressure') === 0 &&
-        read(p.zeroFlowReference, 'Flow') === 0;
-      const closedAtFloor = (p.balancedStub || anchoredAtFloor) && p.pressure.every(ref => read(ref, 'Flow') === 0);
+      const anchoredAtFloor =
+        p.zeroFlowReference && read(p.zeroFlowReference, 'Pressure') === 0 && read(p.zeroFlowReference, 'Flow') === 0;
+      const closedAtFloor = (p.balancedStub || anchoredAtFloor) && p.pressure.every((ref) => read(ref, 'Flow') === 0);
       const outside = ps.find((v) => v < 0 || (v === 0 && !p.cavity && !p.prescribedFloor && !closedAtFloor));
       if (outside !== undefined) {
         const terminal = plan.graph.nets.flatMap((net) => net.terminals).find((t) => t.key === p.key);
@@ -384,15 +385,22 @@ export function mappedSnapshot(
     if (c.typeId === 'accumulator') {
       const gas = c.parameters.gas!;
       const oil = read({ component: nativeComponentId(c.id), port: 'Vo' }, 'Value');
-      if (oil === gas.totalVolumeM3! * (1 - gas.minimumGasFraction!)) supplyDiagnostics.push({
-        code: 'ACCUMULATOR_FULL', severity: 'info', field: '/design/components/' + c.id + '/H',
-        message: c.label + ' 已到充油限位，油路降压后可自动排油。', suggestion: '可查看油口压力、流量和气体容积曲线。',
-      });
+      if (oil === gas.totalVolumeM3! * (1 - gas.minimumGasFraction!))
+        supplyDiagnostics.push({
+          code: 'ACCUMULATOR_FULL',
+          severity: 'info',
+          field: '/design/components/' + c.id + '/H',
+          message: c.label + ' 已到充油限位，油路降压后可自动排油。',
+          suggestion: '可查看油口压力、流量和气体容积曲线。',
+        });
     }
     if (c.typeId === 'pump' && read({ component: nativeComponentId(c.id), port: 'limited' }, 'Value') === 1)
       supplyDiagnostics.push({
-        code: 'PUMP_SUCTION_LIMITED', severity: 'warning', field: '/design/components/' + c.id + '/S',
-        message: c.label + ' 的 S 口供油不足，实际泵送流量已受可用油量限制。', suggestion: '核对吸油通路，并查看泵芯流量与吸油腔缺油量。',
+        code: 'PUMP_SUCTION_LIMITED',
+        severity: 'warning',
+        field: '/design/components/' + c.id + '/S',
+        message: c.label + ' 的 S 口供油不足，实际泵送流量已受可用油量限制。',
+        suggestion: '核对吸油通路，并查看泵芯流量与吸油腔缺油量。',
       });
   }
   for (const net of plan.graph.nets) {
@@ -436,10 +444,10 @@ export function mappedSnapshot(
       const ref = { component: 'pipe_' + [...edge.id].map((c) => c.charCodeAt(0).toString(16)).join(''), port: 'P1' };
       // On a storage-free pipe the A-terminal inflow is the through flow,
       // including condensed spool branches and blocked pilot leads.
-      const end = plan.ports.find(p => p.key === 'e:'+edge.id+':A');
+      const end = plan.ports.find((p) => p.key === 'e:' + edge.id + ':A');
       const useFaceFlow = edge.oilStorage !== 'geometry' && end?.flow.length === 1;
       const measured = useFaceFlow ? portValues.get(end.key)?.flow : undefined;
-      const native = measured?.kind==='known' ? -measured.value : read(ref, 'Flow');
+      const native = measured?.kind === 'known' ? -measured.value : read(ref, 'Flow');
       if (native === undefined) return failure('NATIVE_RESULT_INCOMPLETE', '/readings', '缺少物理管路流量。');
       if (edge.oilStorage && plan.options.lowPressureModel) {
         let deficit = 0;

@@ -2,13 +2,19 @@ import {
   bindEngineeringFieldOption,
   bindEngineeringInputs,
   engineeringInputValue,
+  networkNumericInitialFields,
 } from './network-engineering-inputs.mjs';
 import { engineeringUnitChoices, networkDefinition, parameterDisplayName, unitDisplayName } from '@hyd/domain';
 import type { NetworkDraftSession } from '@hyd/application';
 import type { NetworkCanvas } from './network-canvas-controller.mjs';
 import { element, escapeHtml as esc } from './network-dom.mjs';
-import { parameterRuleField, bindParameterRuleFields, type ParameterLockChange } from './network-parameter-rules.mjs';
-import { networkNumericInitialFields, networkInitialFieldUnit } from './network-properties.mjs';
+import {
+  parameterRuleField,
+  bindParameterRuleFields,
+  syncParameterLocks,
+  type ParameterLockChange,
+} from './network-parameter-rules.mjs';
+import type { ParameterRefresh } from './network-parameter-context.mjs';
 
 interface Hooks {
   editor(): NetworkDraftSession;
@@ -53,26 +59,20 @@ export function createNetworkShortcutParameters(hooks: Hooks) {
   const advanced = document.createElement('details');
   advanced.className = 'shortcut-field-picker';
   element('properties').after(advanced);
-  let identity = '',
-    stamp = '',
-    definitionId = '';
+  let current: ParameterRefresh['current'] | undefined;
+  let editable: boolean | undefined;
+  let definitionId = '';
   let chosen: string[] = [];
-  const drafts = new Map<string, string>();
-  function selected() {
-    const selection = hooks.canvas.selected;
-    return selection?.kind === 'component'
-      ? hooks.editor().document.design.components.find((c) => c.id === selection.id)
-      : undefined;
-  }
+  // null marks an incomplete numeric edit. Chromium exposes its value as empty.
+  const drafts = new Map<string, string | null>();
   function fields() {
-    const component = selected();
+    const component = current?.component;
     const def = component && networkDefinition(component.definition.id, component.definition.version);
-    const initial =
-      component && hooks.editor().document.design.initialConditions.find((c) => c.componentId === component.id);
+    const initial = current?.initial;
     const numericInitial = initial
       ? networkNumericInitialFields
-          .filter((key) => key in initial)
-          .map((key) => ({ group: 'initial', key, path: 'initial.' + key, unit: networkInitialFieldUnit(key) }))
+          .filter(([key]) => key in initial)
+          .map(([key, unit]) => ({ group: 'initial', key, path: 'initial.' + key, unit }))
       : [];
     return [
       ...(def
@@ -86,7 +86,7 @@ export function createNetworkShortcutParameters(hooks: Hooks) {
     ];
   }
   function readChoice(): string[] {
-    const component = selected();
+    const component = current?.component;
     const specs = fields();
     const fallback = defaults[component?.typeId ?? ''] ?? specs.slice(0, 3).map((s) => s.path);
     try {
@@ -106,25 +106,31 @@ export function createNetworkShortcutParameters(hooks: Hooks) {
     }
     return fallback.filter((p) => specs.some((s) => s.path === p));
   }
-  function render(): void {
-    // The full properties renderer replaces its fields only when its context changes.
+  function render(update: ParameterRefresh): void {
     const properties = element('properties');
     if (advanced.parentElement !== properties)
       properties.insertBefore(advanced, properties.querySelector('[data-property-drawing]'));
-    const component = selected(),
-      editor = hooks.editor();
-    const nextIdentity = editor.documentSessionId + ':' + (component?.id ?? '');
-    if (nextIdentity !== identity) {
-      identity = nextIdentity;
+    current = update.current;
+    const revision = String(hooks.editor().physicsRevision);
+    if (revision !== root.dataset.physicsRevision) root.dataset.physicsRevision = revision;
+    if (update.fieldsChanged) {
       drafts.clear();
-      stamp = '';
+      drawFields();
+    } else if (current.component && update.locksChanged) {
+      syncParameterLocks(root, current.component);
+      // Chromium exposes an unfinished exponent or sign as empty. A delete after
+      // locking must clear that draft even when the caret is already at its end.
+      for (const input of root.querySelectorAll<HTMLInputElement>('input[type=number]'))
+        if (input.validity.badInput) input.setAttribute('data-incomplete-number', '');
     }
-    const nextStamp = JSON.stringify([identity, editor.physicsRevision, component, hooks.canvas.editable]);
-    if (nextStamp === stamp) return;
-    // A physical edit/undo replaces the saved baseline; lock-only edits preserve typed buffers.
-    if (stamp && component && root.dataset.physicsRevision !== String(editor.physicsRevision)) drafts.clear();
-    stamp = nextStamp;
-    root.dataset.physicsRevision = String(editor.physicsRevision);
+    if (editable !== hooks.canvas.editable) {
+      editable = hooks.canvas.editable;
+      for (const control of root.querySelectorAll<HTMLInputElement | HTMLButtonElement>('input,button'))
+        control.disabled = !editable || (control.hasAttribute('data-shortcut-apply') && !chosen.length);
+    }
+  }
+  function drawFields(): void {
+    const component = current?.component;
     advanced.hidden = !component;
     if (!component) {
       root.innerHTML = '<div class="c1-object-name">未选择元件</div>';
@@ -132,7 +138,7 @@ export function createNetworkShortcutParameters(hooks: Hooks) {
       return;
     }
     const nextDefinition = component.definition.id + ':' + component.definition.version;
-    if (definitionId !== nextDefinition || !stamp) {
+    if (definitionId !== nextDefinition) {
       definitionId = nextDefinition;
       chosen = readChoice();
     }
@@ -141,15 +147,16 @@ export function createNetworkShortcutParameters(hooks: Hooks) {
       .map((path) => {
         const spec = specs.find((s) => s.path === path);
         if (!spec) return '';
-        const initial = editor.document.design.initialConditions.find((c) => c.componentId === component.id);
+        const initial = current?.initial;
         const saved =
           spec.group === 'initial'
             ? initial
               ? Object.entries(initial).find(([key]) => key === spec.key)?.[1]
               : undefined
             : component.parameters[spec.group]?.[spec.key];
-        const value = drafts.get(path) ?? String(saved ?? '');
-        return `<div class="c1-field"><label data-engineering-label for="quick-${esc(spec.group)}-${esc(spec.key)}">${spec.group === 'initial' ? '初态 · ' : ''}${esc(parameterDisplayName(spec.key))}</label><div class="c1-field-meta"><small>${esc(unitDisplayName(spec.unit))}</small>${spec.group === 'initial' ? '' : parameterRuleField(component, spec.group, spec.key)}</div><input id="quick-${esc(spec.group)}-${esc(spec.key)}" aria-label="快捷${spec.group === 'initial' ? '初态 ' : ''}${esc(parameterDisplayName(spec.key))}" ${spec.group === 'initial' ? `data-initial="${esc(spec.key)}"` : `data-param="${esc(path)}"`} data-engineering-unit="${esc(spec.unit)}" type="number" step="any" value="${esc(value)}" ${hooks.canvas.editable ? '' : 'disabled'}></div>`;
+        const draft = drafts.get(path);
+        const value = draft === undefined ? String(saved ?? '') : (draft ?? '');
+        return `<div class="c1-field"><label data-engineering-label for="quick-${esc(spec.group)}-${esc(spec.key)}">${spec.group === 'initial' ? '初态 · ' : ''}${esc(parameterDisplayName(spec.key))}</label><div class="c1-field-meta"><small>${esc(unitDisplayName(spec.unit))}</small>${spec.group === 'initial' ? '' : parameterRuleField(component, spec.group, spec.key)}</div><input id="quick-${esc(spec.group)}-${esc(spec.key)}" aria-label="快捷${spec.group === 'initial' ? '初态 ' : ''}${esc(parameterDisplayName(spec.key))}" ${spec.group === 'initial' ? `data-initial="${esc(spec.key)}"` : `data-param="${esc(path)}"`} data-engineering-unit="${esc(spec.unit)}" ${draft === null ? 'data-incomplete-number placeholder="请重新输入数值"' : ''} type="number" step="any" value="${esc(value)}" ${hooks.canvas.editable ? '' : 'disabled'}></div>`;
       })
       .join(
         '',
@@ -162,25 +169,47 @@ export function createNetworkShortcutParameters(hooks: Hooks) {
     }
     bindEngineeringInputs(root);
     bindParameterRuleFields(root, (group, key, locked) => hooks.lock(component.id, group, key, locked));
-    for (const lock of root.querySelectorAll('[data-rule-toggle]')) lock.classList.add('c1-lock');
-    root.querySelector('[data-shortcut-apply]')?.addEventListener('click', () => {
-      // The handler is retired if selection, document or revision changed while the user was typing.
-      if (selected()?.id !== component.id || nextIdentity !== identity || !hooks.canvas.editable) return;
+    for (const lock of root.querySelectorAll<HTMLButtonElement>('[data-rule-toggle]')) {
+      lock.classList.add('c1-lock');
+      lock.disabled = !hooks.canvas.editable;
+    }
+    const apply = root.querySelector('[data-shortcut-apply]');
+    const sessionId = current?.sessionId;
+    apply?.addEventListener('click', () => {
+      const selected = hooks.canvas.selected;
+      if (
+        !root.contains(apply) ||
+        !hooks.canvas.editable ||
+        hooks.editor().documentSessionId !== sessionId ||
+        selected?.kind !== 'component' ||
+        selected.id !== component.id
+      )
+        return;
       const applied = hooks.apply(root);
-      if (applied) {
-        drafts.clear();
-        stamp = '';
-        render();
-      }
       const message = root.querySelector('[data-shortcut-message]');
       if (message) message.textContent = applied ? '已应用，可撤销。' : '应用未完成；输入保留，请检查诊断。';
     });
   }
+  function rememberDraft(input: HTMLInputElement): void {
+    const path = input.dataset.param ?? (input.dataset.initial ? 'initial.' + input.dataset.initial : undefined);
+    if (!path) return;
+    if (input.hasAttribute('data-incomplete-number')) {
+      delete input.dataset.incompleteNumber;
+      input.removeAttribute('placeholder');
+    }
+    drafts.set(path, input.validity.badInput ? null : input.value === '' ? '' : String(engineeringInputValue(input)));
+  }
   root.addEventListener('input', (event) => {
+    if (event.target instanceof HTMLInputElement) rememberDraft(event.target);
+  });
+  root.addEventListener('keydown', (event) => {
+    if (event.isComposing || (event.key !== 'Backspace' && event.key !== 'Delete')) return;
     const input = event.target;
-    if (input instanceof HTMLInputElement) {
-      const path = input.dataset.param ?? (input.dataset.initial ? 'initial.' + input.dataset.initial : undefined);
-      if (path) drafts.set(path, input.value === '' ? '' : String(engineeringInputValue(input)));
+    // A redrawn incomplete number already looks empty. Deleting it emits no native input event.
+    if (input instanceof HTMLInputElement && input.hasAttribute('data-incomplete-number') && input.value === '') {
+      event.preventDefault();
+      input.value = '';
+      rememberDraft(input);
     }
   });
   advanced.addEventListener('change', (event) => {
@@ -193,22 +222,12 @@ export function createNetworkShortcutParameters(hooks: Hooks) {
     } catch {
       hooks.notify('字段显示已调整，但本机偏好保存失败。');
     }
-    stamp = '';
-    render();
+    drawFields();
   });
-  document.addEventListener('network-property-fields-accepted', (event) => {
-    if (!(event instanceof CustomEvent)) return;
-    const detail: unknown = event.detail;
-    if (!detail || typeof detail !== 'object' || !('componentId' in detail) || !('documentSessionId' in detail)) return;
-    if (
-      typeof detail.componentId !== 'string' ||
-      typeof detail.documentSessionId !== 'string' ||
-      identity !== detail.documentSessionId + ':' + detail.componentId
-    )
-      return;
+  function acceptFields(documentSessionId: string, componentId: string): void {
+    if (!drafts.size || current?.sessionId !== documentSessionId || current.component?.id !== componentId) return;
     drafts.clear();
-    stamp = '';
-    render();
-  });
-  return { render };
+    drawFields();
+  }
+  return { render, acceptFields };
 }

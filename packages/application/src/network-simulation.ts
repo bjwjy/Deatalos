@@ -5,6 +5,7 @@ import {
   networkPhysicalDesign,
   type NetworkNativeStepS,
   type Diagnostic,
+  type KernelExecutionResult,
   type NetworkIdentity,
   type NetworkControl,
   type NetworkProject,
@@ -35,7 +36,7 @@ import { networkFlowCorrection, parseNetworkOnlineControlBatch } from './network
 
 /** Platform implementations own native resources; callers never receive vendor handles. */
 export interface KernelPort {
-  execute(request: KernelRequest): Promise<Result<unknown>>;
+  execute(request: KernelRequest): Promise<KernelExecutionResult<unknown>>;
   close(): Promise<Result<true>>;
 }
 const fail = (code: string, message: string): { readonly ok: false; readonly diagnostics: readonly Diagnostic[] } => ({
@@ -724,7 +725,7 @@ export class NetworkSimulation {
     const generation = this.#generation;
     try {
       const command = request.value.request;
-      let response;
+      let response: KernelExecutionResult<unknown>;
       if (kind === 'reset' && this.lowPressureActive && this.#lowPressurePolicy) {
         const fresh = await this.#lowPressurePolicy.open(false);
         if (fresh.ok) {
@@ -746,7 +747,6 @@ export class NetworkSimulation {
       let point = response.ok ? acceptKernelResponse(this.document, response.value, identity) : response;
       if (
         !response.ok &&
-        'lowPressureOnly' in response &&
         response.lowPressureOnly === true &&
         (kind === 'initialize' || kind === 'reset' || (kind === 'advance' && this.#last && this.#replayRequests)) &&
         !this.lowPressureActive &&

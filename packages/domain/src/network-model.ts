@@ -1,5 +1,5 @@
 import type { NetworkRotation } from './network-geometry.js';
-import type { Diagnostic, Json, Parameters } from './model.js';
+import type { Diagnostic, Json, Parameters, Result } from './model.js';
 import type { ValvePositionId } from './registry.js';
 import type { ValveActuation } from './network-valve-actuation.js';
 import type { NetworkSequence } from './network-sequence.js';
@@ -204,6 +204,11 @@ export type NetworkControl = {
       readonly value: number;
     }
 );
+export type KernelExecutionFailure = Extract<Result<never>, { readonly ok: false }> & {
+  /** Present only when all failure causes are finite pressure-floor violations. */
+  readonly lowPressureOnly?: true;
+};
+export type KernelExecutionResult<T> = Extract<Result<T>, { readonly ok: true }> | KernelExecutionFailure;
 export interface NetworkIdentity {
   readonly documentSessionId: string;
   readonly physicsRevision: number;
