@@ -7,18 +7,18 @@
   <strong>From hydraulic schematics to circuit analysis and engineering reports.</strong>
 </p>
 <p align="center">
-  <a href="https://github.com/bjwjy/Deatalos/releases/download/v1.5.3/Deatalos-1.5.3-x64-Setup.exe"><strong>下载 V1.5 Windows x64 安装包 · Download Windows Installer</strong></a>
-  · <a href="https://github.com/bjwjy/Deatalos/releases/tag/v1.5.3">发布说明 · Release notes</a>
+  <a href="https://github.com/bjwjy/Deatalos/releases/download/v1.5.4/Deatalos-1.5.4-x64-Setup.exe"><strong>下载 V1.5 Windows x64 安装包 · Download Windows Installer</strong></a>
+  · <a href="https://github.com/bjwjy/Deatalos/releases/tag/v1.5.4">发布说明 · Release notes</a>
   · <a href="#quickstart">跑一个示例 · Try an example</a>
   · <a href="#从源码运行">从源码运行</a>
   · <a href="#english">English</a>
 </p>
 
-**当前正式版 1.5.3**提供 Windows x64 离线安装包，内含运行环境。下载并运行 `Setup.exe` 即可安装。
+**当前正式版 1.5.4**提供 Windows x64 离线安装包，内含运行环境。下载并运行 `Setup.exe` 即可安装。
 
-本版改进元件参数提交、快捷编辑和另存后的连续操作，修复多工况报告及标定表单的问题。[查看更新说明](docs/releases/1.5.3.md)。
+本版支持从状态栏试算工况、固定结果作对照、拖动调整工况顺序并直接应用选中的方案，同时改进元件符号和执行器动画。[查看更新说明](docs/releases/1.5.4.md)。
 
-**Deatalos 1.5.3** is available as an offline Windows x64 installer. Download and run `Setup.exe` to install. This release improves component parameter editing, duty calculations and calibration drafts.
+**Deatalos 1.5.4** is available as an offline Windows x64 installer. Download and run `Setup.exe` to install. You can now compare duty calculations against a pinned result, reorder cases by dragging and apply a selected design. This release also improves component symbols and actuator animations.
 
 Deatalos 把原理图绘制、油路诊断、瞬态仿真、工况计算和工程出图放在同一个 Windows 工作台。它面向液压教学、回路设计和工程初算，适合从泵、阀、缸和马达搭起回路，再用曲线和计算结果检查设计。
 
