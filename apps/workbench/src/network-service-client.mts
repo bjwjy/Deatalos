@@ -23,6 +23,7 @@ declare global {
       onInitializationProgress(callback: (sequence: number, percent: number, stage: string) => void): () => void;
     };
     networkFiles: {
+      leaveDecision(reason: 'open' | 'new' | 'restore' | 'close'): Promise<unknown>;
       request(value: unknown, associatedId?: string): Promise<unknown>;
       hasStartupProject(): Promise<boolean>;
       onCloseRequested(callback: () => void): () => void;

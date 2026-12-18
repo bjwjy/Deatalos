@@ -19,7 +19,14 @@ import {
   type NetworkDutyRequest,
   type NetworkGoalSelection,
 } from '@hyd/engineering';
-import { engineeringValueText, fromSI, toSI, parameterDisplayName, isLinearActuatorType } from '@hyd/domain';
+import {
+  engineeringUnitChoices,
+  engineeringValueText,
+  fromSI,
+  toSI,
+  parameterDisplayName,
+  isLinearActuatorType,
+} from '@hyd/domain';
 import { escapeHtml as esc } from './network-dom.mjs';
 interface GoalHooks {
   editor(): NetworkDraftSession;
@@ -288,10 +295,10 @@ export function createNetworkGoal(root: HTMLElement, hooks: GoalHooks) {
     preview: NetworkGoalCandidatePreview | null = null,
     selected = 0;
   let detail: number | null = null;
-  let confirming = false;
+  let appliedFor: NetworkDraftSession['document'] | null = null;
   root.className = 'goal-tools';
   root.innerHTML =
-    '<h3>方案比较</h3><p class="muted">比较关键指标，查看每个元件的参数与工况。</p><div class="goal-budget"><label>供油预算<select data-goal-budget><option value="source">沿用输入来源</option><option value="fixed">固定试算值</option><option value="range">指定范围</option></select></label><div data-goal-range hidden><label>下限 / MPa<input type="number" step="any" data-goal-budget-min></label><label>上限 / MPa<input type="number" step="any" data-goal-budget-max></label></div></div><details data-goal-advanced><summary>允许调整的参数与范围</summary><div data-goal-variables></div></details><div class="goal-actions"><button type="button" data-goal-check>校核当前设计</button><button type="button" data-goal-solve class="primary">自动选配</button><button type="button" data-goal-apply disabled>应用所选方案</button><button type="button" data-goal-cancel disabled hidden>取消候选</button><span data-goal-apply-hint>先计算得到有效方案</span></div><p data-goal-status role="status"></p><div data-goal-result></div>';
+    '<p data-goal-guide class="muted"></p><div class="goal-budget"><label>供油预算<select data-goal-budget><option value="source">沿用输入来源</option><option value="fixed">固定试算值</option><option value="range">指定范围</option></select></label><div data-goal-range hidden><label>下限 / MPa<input type="number" step="any" data-goal-budget-min></label><label>上限 / MPa<input type="number" step="any" data-goal-budget-max></label></div></div><details data-goal-advanced><summary>允许调整的参数与范围</summary><div data-goal-variables></div></details><div class="goal-actions"><button type="button" data-duty-page="demand">← 工况与目标</button><button type="button" data-goal-check>校核当前设计</button><button type="button" data-goal-solve class="primary">自动选配</button><button type="button" data-goal-apply disabled>应用所选方案</button><button type="button" data-goal-cancel disabled hidden>取消候选</button><span data-goal-apply-hint></span><button type="button" data-duty-page="catalog">选型与导出 →</button></div><p data-goal-status role="status"></p><div data-goal-result></div>';
   const node = (selector: string): HTMLElement => {
     const e = root.querySelector<HTMLElement>(selector);
     if (!e) throw new Error('Goal view element missing: ' + selector);
@@ -301,12 +308,13 @@ export function createNetworkGoal(root: HTMLElement, hooks: GoalHooks) {
     preview = null;
     selected = 0;
     detail = null;
-    confirming = false;
+    appliedFor = null;
     node('[data-goal-apply]').setAttribute('disabled', '');
     node('[data-goal-cancel]').setAttribute('disabled', '');
     node('[data-goal-status]').textContent = message;
     node('[data-goal-result]').textContent = '';
-    node('[data-goal-apply-hint]').textContent = message || '先计算得到有效方案';
+    node('[data-goal-apply-hint]').textContent = '';
+    node('[data-goal-apply]').textContent = '应用所选方案';
     node('[data-goal-apply]').title = '没有有效方案，请使用自动选配';
   }
   function calculate(mode: 'check' | 'solve'): void {
@@ -479,7 +487,7 @@ export function createNetworkGoal(root: HTMLElement, hooks: GoalHooks) {
     const plan = result.value.plan;
     const comparisons = [plan.current, ...plan.alternatives.map((item) => item.analysis)];
     node('[data-goal-result]').innerHTML =
-      `<div class="goal-comparison"><table class="metric-table"><thead><tr><th>方案</th><th>涉及元件</th><th>试算预算 / MPa</th><th>峰值需求 / MPa</th><th>最大需求 / L/min</th><th>估计供给 / L/min</th><th>峰值轴功率 / kW</th><th></th></tr></thead><tbody>${comparisons
+      `<div class="goal-comparison"><table class="metric-table"><thead><tr><th>方案</th><th>涉及元件</th><th>供油预算<small>MPa</small></th><th>峰值压力<small>MPa</small></th><th>最大需求<small>L/min</small></th><th>估计供给<small>L/min</small></th><th>峰值轴功率<small>kW</small></th><th></th></tr></thead><tbody>${comparisons
         .map((item, i) => {
           const driven = item.phases.filter(isDutySupplyDemand);
           const peak = (value: (phase: (typeof driven)[number]) => number, format: (number: number) => string) =>
@@ -513,108 +521,139 @@ export function createNetworkGoal(root: HTMLElement, hooks: GoalHooks) {
   function comparisonChoice(index: number): string {
     return index
       ? `<label><input type="radio" name="${esc(root.parentElement?.id ?? 'goal')}-candidate" data-goal-candidate value="${index - 1}" ${index === 1 ? 'checked' : ''}>方案 ${index}</label>`
-      : '当前';
+      : `<label><input type="radio" name="${esc(root.parentElement?.id ?? 'goal')}-candidate" data-goal-current value="-1" ${preview?.plan.alternatives.length ? '' : 'checked'}>当前设计</label>`;
   }
   function finishComparison(): void {
+    if (!preview?.plan.alternatives.length) selected = -1;
     const advanced = node('[data-goal-advanced]');
     if (advanced instanceof HTMLDetailsElement) advanced.open = false;
     renderSelection();
+    node('[data-goal-result]').closest('.duty-page-scroll')?.scrollTo(0, 0);
     node('[data-goal-cancel]').removeAttribute('disabled');
   }
-  function renderSelection(): void {
-    if (!preview) return;
-    const index = detail ?? selected;
-    const candidate = preview.plan.alternatives[index];
-    const changes = candidate?.changes ?? [];
-    const target = node('[data-goal-selected-detail]');
-    const options = networkGoalOptions(preview.sourceDocument);
+  function changeTable(snapshot: NetworkGoalCandidatePreview, index: number, applied: boolean): string {
+    const changes = snapshot.plan.alternatives[index]?.changes ?? [];
+    const options = networkGoalOptions(snapshot.sourceDocument);
     const rows = changes
       .map((change) => {
         const option = options.find(
           (item) => item.componentId === change.componentId && item.group + '.' + item.key === change.parameter,
         );
+        const unit = engineeringUnitChoices(option?.unit ?? 'SI', option?.key)[0];
+        const display = (value: number) => Number((value / (unit?.scale ?? 1)).toPrecision(8));
         return (
           '<tr><td>' +
           esc(option?.label ?? change.componentId) +
           ' · ' +
           esc(parameterDisplayName(option?.key ?? change.parameter)) +
           '</td><td>' +
-          change.before.toPrecision(6) +
+          display(change.before) +
           '</td><td>' +
-          change.after.toPrecision(6) +
+          display(change.after) +
           '</td><td>' +
-          esc(option?.unit ?? 'SI') +
+          esc(unit?.label ?? 'SI') +
           '</td></tr>'
         );
       })
       .join('');
-    const table = rows
-      ? '<h4>参数改动</h4><table class="metric-table"><thead><tr><th>元件与参数</th><th>当前值</th><th>建议值</th><th>单位</th></tr></thead><tbody>' +
-        rows +
-        '</tbody></table>'
+    return rows
+      ? (applied ? '' : '<h4>参数改动</h4>') +
+          '<table class="metric-table"><thead><tr><th>元件与参数</th>' +
+          (applied ? '<th>应用前</th><th>已应用</th>' : '<th>当前值</th><th>建议值</th>') +
+          '<th>单位</th></tr></thead><tbody>' +
+          rows +
+          '</tbody></table>'
       : '<p>本方案保留当前参数。</p>';
+  }
+  function renderSelection(): void {
+    if (!preview) return;
+    const index = detail ?? selected;
+    const radio = root.querySelector<HTMLInputElement>('.goal-comparison input[type="radio"][value="' + index + '"]');
+    if (radio) radio.checked = true;
+    const candidate = preview.plan.alternatives[index];
+    const changes = candidate?.changes ?? [];
+    const target = node('[data-goal-selected-detail]');
+    const table = changeTable(preview, index, false);
     target.hidden = detail === null;
     root.querySelector<HTMLElement>('.goal-comparison')?.toggleAttribute('hidden', detail !== null);
     target.innerHTML =
       '<div class="goal-detail-heading"><button type="button" data-goal-back>← 返回对比</button><h3>' +
       (index < 0 ? '当前设计' : '方案 ' + (index + 1)) +
       '</h3></div>' +
+      table +
       ('kind' in preview
         ? preview.kind === 'combined'
           ? combinedDetails(preview.plan.alternatives[index]?.analysis ?? preview.plan.current)
           : groupDetails(preview.plan.alternatives[index]?.groups ?? preview.plan.current)
-        : analysisDetails(preview.plan.alternatives[index]?.analysis ?? preview.plan.current)) +
-      table +
-      '<section class="goal-confirm" ' +
-      (confirming ? '' : 'hidden') +
-      '><p>确认将以上 ' +
-      changes.length +
-      ' 项参数变更应用到工程？</p><button type="button" data-goal-confirm>确认应用</button><button type="button" data-goal-dismiss>继续查看</button></section>';
+        : analysisDetails(preview.plan.alternatives[index]?.analysis ?? preview.plan.current));
     const apply = node('[data-goal-apply]');
     apply.toggleAttribute('disabled', !changes.length);
-    apply.title = changes.length ? '查看参数变更后应用' : '没有可应用的参数变更，请使用自动选配';
+    apply.title = changes.length ? '将所选方案的参数直接应用到工程' : '没有可应用的参数变更，请使用自动选配';
     apply.textContent = detail === null ? '应用所选方案' : '应用此方案';
     node('[data-goal-apply-hint]').textContent = candidate
       ? '方案 ' + (index + 1) + ' · ' + changes.length + ' 项变更'
-      : '当前没有需要应用的参数变更';
+      : '当前设计';
+    root.dispatchEvent(new Event('calculation:selection'));
   }
   node('[data-goal-check]').addEventListener('click', () => calculate('check'));
   node('[data-goal-solve]').addEventListener('click', () => calculate('solve'));
   node('[data-goal-cancel]').addEventListener('click', () => invalidate('候选已取消；工程未改变。'));
   node('[data-goal-apply]').addEventListener('click', () => {
+    const index = detail ?? selected;
     if (!preview) return;
-    if (detail === null) detail = selected;
-    confirming = true;
-    renderSelection();
-    root.querySelector('[data-goal-confirm]')?.scrollIntoView({ block: 'nearest' });
+    const count = preview.plan.alternatives[index]?.changes.length;
+    if (!count) return;
+    const table = changeTable(preview, index, true);
+    if (!hooks.apply(preview, index)) return;
+    invalidate('已写入工程，可通过撤销恢复。');
+    appliedFor = hooks.editor().document;
+    const result = node('[data-goal-result]');
+    result.innerHTML =
+      '<section data-goal-applied><h3 tabindex="-1">方案 ' +
+      (index + 1) +
+      ' · 已应用 ' +
+      count +
+      ' 项参数</h3>' +
+      table +
+      '</section>';
+    node('[data-goal-apply]').textContent = '已应用';
+    node('[data-goal-apply]').title = '如需其他方案，请重新选配';
+    result.closest('.duty-page-scroll')?.scrollTo(0, 0);
+    node('[data-goal-applied] h3').focus({ preventScroll: true });
+    root.dispatchEvent(new Event('calculation:selection'));
   });
   root.addEventListener('click', (event) => {
+    if (
+      event.target instanceof Element &&
+      !event.target.closest('button,input,label,a,summary') &&
+      !window.getSelection()?.toString()
+    ) {
+      const radio = event.target
+        .closest('.goal-comparison tbody tr')
+        ?.querySelector<HTMLInputElement>('input[type=radio]');
+      if (radio && !radio.checked) radio.click();
+    }
     const target = event.target instanceof Element ? event.target.closest<HTMLElement>('button') : null;
     if (!target) return;
     if (target.hasAttribute('data-goal-detail')) {
-      detail = Number(target.dataset.goalDetail);
-      confirming = false;
+      detail = selected = Number(target.dataset.goalDetail);
       renderSelection();
+      target.closest('.duty-page-scroll')?.scrollTo(0, 0);
       root.querySelector<HTMLButtonElement>('[data-goal-back]')?.focus();
     } else if (target.hasAttribute('data-goal-back')) {
       const previous = detail;
       detail = null;
-      confirming = false;
       renderSelection();
       root.querySelector<HTMLButtonElement>('[data-goal-detail="' + previous + '"]')?.focus();
-    } else if (target.hasAttribute('data-goal-confirm')) {
-      if (preview && detail !== null && hooks.apply(preview, detail)) invalidate('已应用方案，可通过撤销恢复。');
-    } else if (target.hasAttribute('data-goal-dismiss')) {
-      confirming = false;
-      renderSelection();
     }
   });
   root.addEventListener('input', (event) => {
-    if (event.target instanceof HTMLInputElement && event.target.matches('[data-goal-candidate]')) return;
+    if (event.target instanceof HTMLInputElement && event.target.matches('[data-goal-candidate],[data-goal-current]'))
+      return;
     invalidate('条件已改变，请重新选配。');
   });
   root.addEventListener('change', (event) => {
-    if (event.target instanceof HTMLInputElement && event.target.matches('[data-goal-candidate]')) {
+    if (event.target instanceof HTMLInputElement && event.target.matches('[data-goal-candidate],[data-goal-current]')) {
       selected = Number(event.target.value);
       renderSelection();
       return;
@@ -626,6 +665,15 @@ export function createNetworkGoal(root: HTMLElement, hooks: GoalHooks) {
     invalidate,
     solve() {
       calculate('solve');
+    },
+    exportAlternativeCount() {
+      return preview && !('kind' in preview) ? preview.plan.alternatives.length : 0;
+    },
+    selectForExport(index: number) {
+      if (!preview || 'kind' in preview || (index !== -1 && !preview.plan.alternatives[index])) return;
+      selected = index;
+      detail = null;
+      renderSelection();
     },
     exportPlan() {
       return preview && !('kind' in preview)
@@ -646,12 +694,12 @@ export function createNetworkGoal(root: HTMLElement, hooks: GoalHooks) {
     render() {
       if (owner === hooks.editor().document) return;
       owner = hooks.editor().document;
-      invalidate('工程已改变，请重新校核或求解。');
+      if (appliedFor !== owner) invalidate('工程已改变，请重新校核或求解。');
       const combined = hooks.combined();
       node('.goal-budget').hidden = combined;
-      node('h3 + p').textContent = combined
+      node('[data-goal-guide]').textContent = combined
         ? '按工况页填写的各泵压力预算校核。自动选配调整定量泵排量，逐个验证执行器。'
-        : '比较关键指标，查看每个元件的参数与工况。';
+        : '按当前工况核算，或自动选配后比较各方案。';
       node('[data-goal-variables]').innerHTML =
         networkGoalOptions(owner)
           .filter((v) =>

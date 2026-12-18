@@ -1,6 +1,7 @@
 import { AssociatedFiles } from './associated-files.cjs';
 import { openFrameFile, saveFrameFile } from './frame-files.cjs';
 import { NetworkProjectReceipts } from './network-project-receipts.cjs';
+import { WorkbenchRecorder } from './network-recording.cjs';
 import { rendererResources } from './renderer-resources.cjs';
 import { createNetworkClipboardAdapter } from './network-clipboard.cjs';
 import { app, BrowserWindow, dialog, ipcMain, Menu, protocol, session, clipboard } from 'electron';
@@ -88,6 +89,60 @@ export function startDesktop(host: 'teaching' | 'advanced'): void {
   let toolTarget: () => NetworkToolTarget | null = () => null;
   const projectReceipts = new NetworkProjectReceipts();
   let activeToolConnection: string | null = null;
+  const recorder = new WorkbenchRecorder(userData, (state) => {
+    const window = mainWindow;
+    if (
+      window &&
+      !window.isDestroyed() &&
+      !window.webContents.isDestroyed() &&
+      window.webContents.getURL() === networkUrl
+    )
+      window.webContents.send('network-tools:recording', state);
+  });
+  async function captureWorkbench(
+    window: BrowserWindow,
+    connectionId: string,
+    sessionId: unknown,
+    signal: AbortSignal,
+  ): Promise<Result<unknown>> {
+    const available = () =>
+      !signal.aborted &&
+      activeToolConnection === connectionId &&
+      typeof sessionId === 'string' &&
+      toolTarget()?.documentSessionId === sessionId &&
+      mainWindow === window &&
+      !window.isDestroyed() &&
+      !window.webContents.isDestroyed() &&
+      window.webContents.getURL() === networkUrl &&
+      window.isVisible() &&
+      !window.isMinimized();
+    const unavailable = () => toolError('SCREENSHOT_UNAVAILABLE', '请还原目标工作台窗口并确认 AI 连接后重试。');
+    try {
+      if (!available()) return unavailable();
+      let frame = await window.webContents.capturePage();
+      if (!available() || frame.isEmpty()) return unavailable();
+      let png = frame.toPNG();
+      // Leave space for base64 expansion and the envelope in the 4 MiB live response.
+      while (png.length > 3_100_000) {
+        const width = Math.floor(frame.getSize().width / 2);
+        if (width < 1) return unavailable();
+        frame = frame.resize({ width, quality: 'good' });
+        png = frame.toPNG();
+      }
+      if (png.length < 24) return unavailable();
+      return {
+        ok: true,
+        value: {
+          mimeType: 'image/png',
+          width: png.readUInt32BE(16),
+          height: png.readUInt32BE(20),
+          data: png.toString('base64'),
+        },
+      };
+    } catch {
+      return unavailable();
+    }
+  }
   const toolServer = new NetworkToolServer(
     (request, connectionId, signal) =>
       new Promise<Result<unknown>>((resolve) => {
@@ -117,7 +172,58 @@ export function startDesktop(host: 'teaching' | 'advanced'): void {
           resolve: (value) => {
             toolWaiters.delete(id);
             signal.removeEventListener('abort', cancel);
-            resolve(value);
+            if (!value.ok) return resolve(value);
+            if (request.method === 'screenshot')
+              return resolve(captureWorkbench(window, connectionId, value.value, signal));
+            if (request.method === 'capabilities' && value.value && typeof value.value === 'object') {
+              const details = value.value;
+              return resolve(
+                recorder
+                  .capabilities()
+                  .then((shooting) => ({ ok: true as const, value: { ...details, shooting } }))
+                  .catch(() => toolError('RECORD_UNAVAILABLE', '无法核对本地编码器。')),
+              );
+            }
+            if (!request.method.startsWith('record_')) return resolve(value);
+            const target = toolTarget(),
+              metadata = value.value;
+            if (
+              !target ||
+              !metadata ||
+              typeof metadata !== 'object' ||
+              !('documentSessionId' in metadata) ||
+              metadata.documentSessionId !== target.documentSessionId ||
+              !('projectId' in metadata) ||
+              metadata.projectId !== target.projectId
+            )
+              return resolve(toolError('TOOL_RETIRED', '录制目标已切换。'));
+            // Only the pending start is tied to this HTTP request. The grant owns the running take.
+            let pending = true;
+            const invalidReason = () => {
+              if (pending && signal.aborted) return '开始请求超时或已失联。';
+              if (activeToolConnection !== connectionId) return 'AI 授权已变更。';
+              if (
+                mainWindow !== window ||
+                window.isDestroyed() ||
+                window.webContents.isDestroyed() ||
+                window.webContents.getURL() !== networkUrl
+              )
+                return '工作台页面已关闭。';
+              const current = toolTarget();
+              if (current?.documentSessionId !== target.documentSessionId || current?.projectId !== target.projectId)
+                return '工程会话已切换。';
+              return '';
+            };
+            const valid = () => !invalidReason();
+            if (!valid()) return resolve(toolError('TOOL_RETIRED', '录制连接已失效。'));
+            resolve(
+              recorder
+                .run(request, window, metadata, valid, connectionId, invalidReason)
+                .catch(() => toolError('RECORD_FAILED', '无法完成工作台录制，请检查本地目录和编码器。'))
+                .finally(() => {
+                  pending = false;
+                }),
+            );
           },
         });
         signal.addEventListener('abort', cancel, { once: true });
@@ -149,12 +255,15 @@ export function startDesktop(host: 'teaching' | 'advanced'): void {
   });
   async function stopTools(reason: 'explicit' | 'transition' = 'explicit'): Promise<Result<true>> {
     activeToolConnection = null;
+    const sealing = recorder.interrupt(reason === 'transition' ? 'project-changed' : 'authorization-retired');
     if (reason === 'transition') projectReceipts.retirePending();
     else await projectReceipts.stop();
     for (const waiter of [...toolWaiters.values()]) waiter.cancel();
     if (mainWindow && !mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed())
       mainWindow.webContents.send('network-tools:disabled');
-    return await toolDiscovery.stop();
+    const stopped = await toolDiscovery.stop();
+    await sealing;
+    return stopped;
   }
   let quitting = false;
   app.on('before-quit', (event) => {
@@ -372,7 +481,7 @@ export function startDesktop(host: 'teaching' | 'advanced'): void {
       mainWindow = createWindow(primaryUrl, identity.name, path.join(__dirname, 'project-preload.cjs'));
       // The product uses its page file menu; retain the isolated probe menu only for its own window/test seam.
       mainWindow.setMenu(null);
-      const toolSender = (event: IpcMainInvokeEvent) =>
+      const toolSender = (event: Pick<IpcMainInvokeEvent, 'sender' | 'senderFrame'>) =>
         !!mainWindow &&
         event.sender === mainWindow.webContents &&
         event.senderFrame === event.sender.mainFrame &&
@@ -384,6 +493,37 @@ export function startDesktop(host: 'teaching' | 'advanced'): void {
       ipcMain.handle('associated:read', (event, id: unknown) => {
         if (!toolSender(event)) throw new Error('文件请求窗口无效。');
         return associated.read(id);
+      });
+      ipcMain.handle('network:leave-decision', async (event, ...args: unknown[]) => {
+        const reason = args[0];
+        if (
+          host !== 'advanced' ||
+          !mainWindow ||
+          mainWindow.isDestroyed() ||
+          !toolSender(event) ||
+          dialogBusy ||
+          args.length !== 1 ||
+          (reason !== 'open' && reason !== 'new' && reason !== 'restore' && reason !== 'close')
+        )
+          return 'cancel';
+        const action = { open: '打开其他工程', new: '新建工程', restore: '恢复副本', close: '关闭软件' }[reason];
+        dialogBusy = true;
+        try {
+          const result = await dialog.showMessageBox(mainWindow, {
+            type: 'question',
+            title: '未保存的工程',
+            message: action + '前，是否保存对当前工程的修改？',
+            detail: '选择“不保存”将放弃当前工程中尚未保存的修改。',
+            buttons: [reason === 'close' ? '保存并关闭' : '保存并继续', '不保存', '取消'],
+            defaultId: 2,
+            cancelId: 2,
+            noLink: true,
+          });
+          if (mainWindow.isDestroyed() || !toolSender(event)) return 'cancel';
+          return (['save', 'discard', 'cancel'] as const)[result.response] ?? 'cancel';
+        } finally {
+          dialogBusy = false;
+        }
       });
       ipcMain.handle('network:theme', (event, ...args: unknown[]) => {
         const theme = args[0];
@@ -475,6 +615,9 @@ export function startDesktop(host: 'teaching' | 'advanced'): void {
         (event, ...args: unknown[]) =>
           toolSender(event) && args.length === 1 && projectReceipts.phase(args[0], activeToolConnection),
       );
+      ipcMain.on('network-tools:record-event', (event, ...args: unknown[]) => {
+        if (activeToolConnection && toolSender(event) && args.length === 1) recorder.event(args[0]);
+      });
       ipcMain.handle('network-tools:reply', async (event, ...args: unknown[]) => {
         if (!toolSender(event) || args.length !== 1) return false;
         const { checkJson } = await import('@hyd/domain');

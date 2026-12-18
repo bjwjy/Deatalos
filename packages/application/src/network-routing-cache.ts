@@ -1,6 +1,7 @@
 import { limits, networkTextLayout, type NetworkProject } from '@hyd/domain';
 import { hasOpenPortDetour, hasStaggeredWorkLines } from './network-routing-readability.js';
 import type { ArrangementLabelOffsets } from './network-arrangement-labels.js';
+import { circuitWithoutControllers, controllerIds } from './network-layout-roles.js';
 import { canonical } from './content.js';
 import { samePoint, segments, type Point, type TreeGeometry } from './network-tree-geometry.js';
 
@@ -30,6 +31,18 @@ function annotationGeometryKey(project: NetworkProject): string | undefined {
 const previousArrangementPolicy = 'port-aware-series-v11';
 const alignedPortPolicy = 'aligned-port-refinement-v12';
 const arrangementPolicy = 'valve-name-clearance-v13';
+
+/** A whole-circuit arrangement saves only the geometry that determined its
+ * paths. Full keys still match older drawings and routing-only commands.
+ * Both paths and names are checked against the actual, complete drawing. */
+function matchesGeometry(project: NetworkProject, payload: Record<string, unknown>): boolean {
+  if (payload.arrangementPolicy === arrangementPolicy) {
+    const ids = controllerIds(project);
+    if (ids.size && payload.geometryKey === geometryKey(circuitWithoutControllers(project, ids))) return true;
+  }
+  return payload.geometryKey === geometryKey(project);
+}
+
 export function saveTreeRoutes(
   project: NetworkProject,
   paths: ReadonlyMap<string, readonly Point[]>,
@@ -69,7 +82,7 @@ export function readArrangementLabelRows(project: NetworkProject): unknown {
     !payload.labelOffsets.length ||
     payload.labelOffsets.length > project.design.components.length ||
     !project.layout.routes.every((r) => r.mode === 'avoid') ||
-    payload.geometryKey !== geometryKey(project)
+    !matchesGeometry(project, payload)
   )
     return undefined;
   return payload.labelOffsets;
@@ -108,7 +121,7 @@ export function readTreeRoutes(
   if (
     !record(payload) ||
     (payload.version !== 1 && payload.version !== 2) ||
-    payload.geometryKey !== geometryKey(project) ||
+    !matchesGeometry(project, payload) ||
     !Array.isArray(payload.paths) ||
     (payload.version === 1 && payload.paths.length !== project.design.connections.length) ||
     payload.paths.length > project.design.connections.length

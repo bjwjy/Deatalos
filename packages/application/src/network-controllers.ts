@@ -1,13 +1,14 @@
 import {
   diagnostic,
   immutable,
+  type NetworkComponent,
   type NetworkProject,
   type NetworkSnapshot,
   type NetworkControl,
   type SequenceRunView,
   type Result,
 } from '@hyd/domain';
-import { NetworkSequenceRun, type SequenceDecision } from './network-sequence.js';
+import { checkControllerClaim, NetworkSequenceRun, type SequenceDecision } from './network-sequence.js';
 
 export interface ControllerRunView extends SequenceRunView {
   readonly componentId: string;
@@ -34,7 +35,7 @@ export class NetworkControllerFleet {
   static create(project: NetworkProject, runId: string, point: NetworkSnapshot): Result<NetworkControllerFleet> {
     const components = project.design.components.filter((c) => c.typeId === 'dynamic-controller'),
       members: { componentId: string; label: string; run: NetworkSequenceRun }[] = [],
-      owners = new Map<string, string>();
+      owners = new Map<string, NetworkComponent>();
     const fail = (message: string): Result<never> => ({
       ok: false,
       diagnostics: [diagnostic('CONTROLLER_CONFLICT', '/controllers', message)],
@@ -45,13 +46,9 @@ export class NetworkControllerFleet {
       if (!c.controller) return fail(c.label + ' 尚未配置动作，请双击配置后再启动。');
       const created = NetworkSequenceRun.create(project, c.controller, runId + '-' + i, point, c.id);
       if (!created.ok) return created;
-      const targets = [...new Set(c.controller.steps.flatMap((s) => s.commands.map((v) => v.componentId)))];
-      if (targets.length !== 1) return fail(c.label + '：每个控制器须对应同一个元件，可添加多条动作。');
-      for (const target of targets) {
-        const owner = owners.get(target);
-        if (owner) return fail(owner + ' 与 ' + c.label + ' 同时接管元件 ' + target + '，未发出任何控制。');
-        owners.set(target, c.label);
-      }
+      const claim = checkControllerClaim(owners, c.id, created.value.program);
+      if (!claim.ok) return claim;
+      owners.set(claim.value, c);
       members.push({ componentId: c.id, label: c.label, run: created.value });
     }
     return { ok: true, value: new NetworkControllerFleet(runId, members) };

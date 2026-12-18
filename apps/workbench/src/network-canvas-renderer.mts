@@ -21,6 +21,7 @@ import {
 } from '@hyd/application';
 import { sharedDrawingTracks, visibleTrackPath, longestTrack } from './network-shared-tracks.mjs';
 import { networkSymbol } from './network-symbols.mjs';
+import { createMotorMotion, type RotorSample } from './network-motor-motion.mjs';
 import { inlineInstrumentReading, inlineInstrumentY } from './network-instrument-symbols.mjs';
 import { pressureLegendFor, pressurePalette, type PressureBands } from './network-pressure.mjs';
 import { endpointPosition, resolveRoute, type Point, type Selection, type Viewport } from './network-cad.mjs';
@@ -65,6 +66,7 @@ export interface CanvasRenderView {
 }
 /** Presentation cache only. The caller supplies a read-only frame; no editing/session commands. */
 export function createCanvasRenderer() {
+  const syncMotorMotion = createMotorMotion();
   const junctionCache = new WeakMap<NetworkProject, ReturnType<typeof networkDrawingJunctions>>();
   type Frame = { routes: ReturnType<typeof networkDrawingRoutes>; shared: ReturnType<typeof sharedDrawingTracks> };
   const frames = new WeakMap<NetworkProject, Frame>();
@@ -108,6 +110,13 @@ export function createCanvasRenderer() {
   // after checking the current visible track, endpoints, palette and selection.
   let staticEdges = new Map<string, { key: string; markup: string }>();
   function syncNode(parent: Node, current: Node, next: Node): void {
+    if (
+      current instanceof Element &&
+      next instanceof Element &&
+      current.hasAttribute('data-live-rotor') &&
+      current.getAttribute('data-live-rotor') === next.getAttribute('data-live-rotor')
+    )
+      return;
     if (current.isEqualNode(next)) return;
     if (current.nodeName !== next.nodeName || current.nodeType !== next.nodeType) {
       parent.replaceChild(next.cloneNode(true), current);
@@ -352,6 +361,7 @@ export function createCanvasRenderer() {
         : '';
     });
     const nameOffsets = networkArrangementLabelOffsets(drawing);
+    const rotorSamples = new Map<string, RotorSample>();
     const components = document.design.components.map((c) => {
       const p = positions.get(c.id);
       if (!p) return '';
@@ -361,9 +371,18 @@ export function createCanvasRenderer() {
           view.labels.components === 'always' ||
           (view.labels.components === 'selected' && isSelected('component', c.id));
       const nameOffsetX = nameOffsets.get(c.id) ?? 0;
+      const state = point?.states.find((item) => item.componentId === c.id);
+      const limited = c.typeId === 'limited-rotary-actuator';
+      const liveRotor = motionActive && (limited || c.typeId === 'motor') && state?.kind === 'motor';
+      if (liveRotor) {
+        const travelRad = limited ? (c.parameters.geometry?.angularTravelRad ?? Math.PI / 2) : null;
+        const angle = travelRad !== null ? Math.max(0, Math.min(state.angleRad, travelRad)) : state.angleRad;
+        rotorSamples.set(c.id, { angle: (angle * 180) / Math.PI, speed: state.angularSpeedRadPerS, travelRad });
+      }
       const key = JSON.stringify([
         nameOffsetX,
-        point?.states.find((state) => state.componentId === c.id),
+        liveRotor ? null : state,
+        liveRotor,
         controls.find((control) => control.componentId === c.id),
         color,
         labels,
@@ -375,9 +394,9 @@ export function createCanvasRenderer() {
       if (cached?.key !== key) {
         const value = networkSymbol(
           color === undefined ? c : { ...c, controllerColor: color },
-          point?.states ?? [],
+          liveRotor ? [] : (point?.states ?? []),
           controls,
-          { labels, details: false, nameOffsetX },
+          { labels, details: false, nameOffsetX, canvasRotor: liveRotor },
           p.rotation,
           scale,
           p.mirrored,
@@ -389,7 +408,10 @@ export function createCanvasRenderer() {
         cached = { key, value };
         symbols.set(c, cached);
       }
-      const placement = !point ? JSON.stringify([p.x, p.y, isSelected('component', c.id)]) : undefined;
+      const placement =
+        !point || (liveRotor && !c.externalMotorControl)
+          ? JSON.stringify([p.x, p.y, isSelected('component', c.id)])
+          : undefined;
       if (placement !== undefined && cached.placement === placement && cached.markup !== undefined)
         return cached.markup;
       const symbol = cached.value;
@@ -477,6 +499,17 @@ export function createCanvasRenderer() {
         markup: `<g data-edit-overlay>${pathHandles(view)}${branchHandles}${anchors}${marquee}${linking}${problemMarker}</g>`,
       },
     ]);
+    const motorNodes = new Map<string, { node: SVGGElement; sample: RotorSample }>();
+    for (const [id, sample] of rotorSamples) {
+      const component = rendered.get('component:' + id)?.nodes[0];
+      const rotor = component instanceof Element ? component.querySelector<SVGGElement>('[data-live-rotor]') : null;
+      if (rotor) motorNodes.set(id, { node: rotor, sample });
+    }
+    const motorSession =
+      point && motorNodes.size
+        ? `${point.identity.documentSessionId}/${point.identity.simulationSessionId}`
+        : undefined;
+    syncMotorMotion(motorSession, motorNodes);
     setText($('selectionCount'), selections.length || selected ? `已选 ${selections.length || 1} 项` : '');
     for (const id of ['manualRoute', 'autoRoute', 'mergeRoute']) {
       const command = $(id);

@@ -442,9 +442,15 @@ export function createNetworkRuntime(hooks: RuntimeHooks, transport = { requestR
         pollInFlight = true;
         try {
           await service('state');
-          if (firstCurvePending && runtime?.point && runtime.identity && runtime.identity.tick > 0) {
+          if (
+            firstCurvePending &&
+            !readOnlyOperations &&
+            runtime?.point &&
+            runtime.identity &&
+            runtime.identity.tick > 0
+          ) {
             firstCurvePending = false;
-            await refreshRecords();
+            await refreshRecords(undefined, 'automatic-preview');
           } else if (!runtime?.running && !readOnlyOperations) await refreshRecords();
         } finally {
           pollInFlight = false;
@@ -508,30 +514,20 @@ export function createNetworkRuntime(hooks: RuntimeHooks, transport = { requestR
     // The receipt already contains the accepted point. Pause/capture owns record refresh.
     return reply?.value.point ? { ok: true, value: reply.value.point } : outcome;
   }
-  async function refreshRecords(source?: 'current'): Promise<NetworkExportCapture | null> {
-    if (
-      !runtime ||
-      runtime.status !== 'ready' ||
-      runtime.identity?.documentSessionId !== hooks.sessionId() ||
-      runtime.identity.physicsRevision !== hooks.physicsRevision()
-    )
-      return null;
-    const pinned = await service('capture');
-    if (!pinned) return null;
-    const identity = pinned.value.identity;
-    if (!identity) return null;
-    const documentSession = hooks.sessionId(),
-      physicsRevision = hooks.physicsRevision();
-    const selection = source ?? hooks.recordSelection();
-    const livePreview = selection === 'current' && runtime?.running && !source;
+  async function readRecordPages(
+    identity: NetworkIdentity,
+    selection: string,
+    previousSamples?: readonly NetworkSnapshot[],
+  ) {
     let lastPaint = performance.now();
+    let expiredWindow = false;
     const captured = await captureNetworkExport(
       {
         records: async (expectedIdentity, range) => {
           // A pinned window is independent of ongoing advances. Let Chromium paint
           // between live pages when replies have already consumed a frame budget.
           if (
-            livePreview &&
+            previousSamples &&
             range.offset > 0 &&
             document.visibilityState === 'visible' &&
             performance.now() - lastPaint >= 6
@@ -548,13 +544,20 @@ export function createNetworkRuntime(hooks: RuntimeHooks, transport = { requestR
             });
             lastPaint = performance.now();
           }
-          return transport.requestRecords({
+          const page = await transport.requestRecords({
             version: 2,
             clientSequence: ++requestSequence,
             action: 'records',
             expected: expectedIdentity,
             selection: range,
           });
+          // Only a host read refusal can retire this preview. A response
+          // rejected by the page validator remains an error.
+          if (!page.ok && page.diagnostics.length === 1) {
+            const [issue] = page.diagnostics;
+            expiredWindow = issue?.code === 'RESPONSE_STALE' && issue.field === '/simulation';
+          }
+          return page;
         },
       },
       identity,
@@ -564,26 +567,72 @@ export function createNetworkRuntime(hooks: RuntimeHooks, transport = { requestR
         capturedAt: new Date().toISOString(),
         appVersion: '0.9.0-e06',
       },
-      livePreview ? (recordCapture?.samples ?? []) : undefined,
+      previousSamples,
     );
-    if (documentSession !== hooks.sessionId() || physicsRevision !== hooks.physicsRevision()) return null;
-    if (!captured.ok) {
-      if (!source) recordCapture = null;
+    return { captured, expiredWindow };
+  }
+  async function refreshRecords(
+    source?: 'current',
+    intent: 'requested' | 'automatic-preview' = 'requested',
+  ): Promise<NetworkExportCapture | null> {
+    if (!readyRuntime()) return null;
+    const selection = source ?? hooks.recordSelection();
+    const automatic = intent === 'automatic-preview' && !source && selection === 'current';
+    for (let attempt = 0; ; attempt++) {
+      const pinned = await service('capture');
+      const identity = pinned?.value.identity;
+      if (!pinned || !identity) return null;
+      const live = pinned.value.running && !source && selection === 'current';
+      const previous = live ? (recordCapture?.samples ?? []) : undefined;
+      const { captured, expiredWindow } = await readRecordPages(identity, selection, previous);
+      const stillCurrent = () =>
+        identity.documentSessionId === hooks.sessionId() &&
+        identity.physicsRevision === hooks.physicsRevision() &&
+        identity.simulationSessionId === runtime?.identity?.simulationSessionId &&
+        (!automatic || hooks.recordSelection() === selection);
+      if (!stillCurrent()) return null;
+      if (!captured.ok) {
+        if (automatic && live && expiredWindow) {
+          await service('state');
+          if (!stillCurrent()) return null;
+          const current = readyRuntime();
+          const next = current?.identity;
+          if (
+            current &&
+            next &&
+            current.sequence?.runId === pinned.value.sequence?.runId &&
+            next.tick >= identity.tick &&
+            next.timeS >= identity.timeS &&
+            next.requestSequence > identity.requestSequence &&
+            next.controlSequence > identity.controlSequence
+          ) {
+            // Restart from page zero once. If controls keep changing, defer to
+            // the next timer, or collect the final paused window strictly.
+            if (attempt === 0) continue;
+            if (!current.running) return refreshRecords();
+            if (!recordCapture) firstCurvePending = true;
+            return null;
+          }
+        }
+        if (!source) recordCapture = null;
+        hooks.render();
+        hooks.diagnostics(captured.diagnostics);
+        return null;
+      }
+      // The physical document stays compiled across layout transactions.
+      const result: NetworkExportCapture = {
+        ...captured.value,
+        view: {
+          ...captured.value.view,
+          document: { ...captured.value.view.document, layout: hooks.document().layout },
+        },
+      };
+      if (!runtime?.running) hooks.rememberCurve?.(result);
+      if (source) return result;
+      recordCapture = result;
       hooks.render();
-      hooks.diagnostics(captured.diagnostics);
-      return null;
+      return result;
     }
-    // A layout transaction does not recompile the runtime document. Capture the
-    // current validated layout explicitly so SVG and saved engineering layout agree.
-    const result: NetworkExportCapture = {
-      ...captured.value,
-      view: { ...captured.value.view, document: { ...captured.value.view.document, layout: hooks.document().layout } },
-    };
-    if (!runtime?.running) hooks.rememberCurve?.(result);
-    if (source) return result;
-    recordCapture = result;
-    hooks.render();
-    return recordCapture;
   }
   async function stateForCapture() {
     if (!runtime || runtime.status !== 'ready' || runtime.identity?.physicsRevision !== hooks.physicsRevision()) {

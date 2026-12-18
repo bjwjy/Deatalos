@@ -26,6 +26,13 @@ export function networkValveCellWidth(component: NetworkComponent): number {
 /** Maximum moving bank plus actual controls; ports and physical topology never depend on valve position. */
 function drawingBounds(component: NetworkComponent): NetworkDrawingBounds | undefined {
   const definition = networkDefinition(component.definition.id, component.definition.version);
+  if (definition && component.typeId === 'limited-rotary-actuator') {
+    const half = (component.parameters.geometry?.angularTravelRad ?? Math.PI / 2) / 2;
+    return {
+      ...definition.drawingBounds,
+      bottom: Math.max(definition.drawingBounds.bottom, Math.ceil(-44 * Math.cos(half)) + 2),
+    };
+  }
   if (definition && component.externalMotorControl) return { ...definition.drawingBounds, bottom: 73 };
   if (!definition || component.typeId !== 'valve') return definition?.drawingBounds;
   const spec = directionalValveSpec(component.definition.id);
@@ -91,6 +98,8 @@ export function networkPortLabelPosition(
 ): { x: number; y: number; anchor: 'start' | 'end' | 'middle' } | null {
   const port = networkPortAnchor(component, placement, portId);
   if (!port) return null;
+  if (component.typeId === 'pilot-unloading-valve' && portId !== 'X' && port.x === placement.x)
+    return { x: port.x + 11, y: port.y + 4, anchor: 'start' };
   if (port.x < placement.x) return { x: port.x - 18, y: port.y - 8, anchor: 'end' };
   if (port.x > placement.x) return { x: port.x + 18, y: port.y - 8, anchor: 'start' };
   return { x: port.x, y: port.y + (port.dy < 0 ? -18 : 28), anchor: 'middle' };

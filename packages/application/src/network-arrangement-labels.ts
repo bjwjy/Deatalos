@@ -4,10 +4,11 @@ import {
   networkComponentBounds,
   networkDefinition,
   networkPortLabelBounds,
+  networkProbeName,
   networkTextLayout,
   type NetworkProject,
 } from '@hyd/domain';
-import { annotationBoxes, offsetNameBox } from './network-layout-assemblies.js';
+import { annotationBoxes, networkComponentNameTextWidth, offsetNameBox } from './network-layout-assemblies.js';
 import { networkTreeGeometry } from './network-routing.js';
 import { drawingSegmentClear } from './network-routing-axis-index.js';
 import { readArrangementLabelRows, readTreeRoutes } from './network-routing-cache.js';
@@ -22,6 +23,9 @@ const crosses = (points: readonly Point[], box: Box) => {
   return points.some((point, i) => i > 0 && !drawingSegmentClear(required(points[i - 1]), point, obstacle));
 };
 export function fixedBoxes(project: NetworkProject): Box[] {
+  return [...fixedCircuitBoxes(project), ...fixedAnnotationBoxes(project)];
+}
+export function fixedCircuitBoxes(project: NetworkProject): Box[] {
   const components = new Map(project.design.components.map((c) => [c.id, c]));
   const boxes = project.layout.components.flatMap((p) => {
     const component = required(components.get(p.componentId));
@@ -34,19 +38,33 @@ export function fixedBoxes(project: NetworkProject): Box[] {
     }
     return parts;
   });
+  return [...boxes, ...junctionBoxes(project, true)];
+}
+export function junctionBoxes(project: NetworkProject, includeDots: boolean): Box[] {
+  const boxes: Box[] = [];
   const nodes = new Map(project.design.nodes.map((n) => [n.id, n]));
   for (const p of project.layout.nodes) {
     const name = nodes.get(p.nodeId)?.label ?? '';
-    boxes.push({ left: p.x - 10, right: p.x + 10, top: p.y - 10, bottom: p.y + 10 });
+    if (includeDots) boxes.push({ left: p.x - 10, right: p.x + 10, top: p.y - 10, bottom: p.y + 10 });
     if (name) {
-      const width = [...name].reduce((w, c) => w + (c.charCodeAt(0) > 255 ? 16 : 9), 0);
+      const width = networkComponentNameTextWidth(name);
       boxes.push({ left: p.x + 13, right: p.x + 13 + width, top: p.y - 12, bottom: p.y + 9 });
     }
   }
+  return boxes;
+}
+/** Include the upright name, compact dial and lower connection. Reserve extra room for a disconnected status. */
+export function gaugeBox(project: NetworkProject, p: Point & { readonly probeId: string }): Box {
+  const g = project.controlProbes?.find((g) => g.id === p.probeId);
+  const name = g ? networkProbeName(project, g) : '';
+  const half = Math.max(34, Math.min(32, name.length) * 6, Math.ceil(networkComponentNameTextWidth(name) / 2) + 3);
+  return { left: p.x - half, right: p.x + half, top: p.y - 49, bottom: p.y + (g?.port || g?.nodeId ? 54 : 69) };
+}
+export function fixedAnnotationBoxes(project: NetworkProject): Box[] {
+  const boxes: Box[] = [];
   for (const t of project.layout.texts ?? [])
     boxes.push({ left: t.x, right: t.x + t.width, top: t.y, bottom: t.y + networkTextLayout(t).height });
-  for (const p of project.layout.probes ?? [])
-    boxes.push({ left: p.x - 150, right: p.x + 150, top: p.y - 65, bottom: p.y + 95 });
+  for (const p of project.layout.probes ?? []) boxes.push(gaugeBox(project, p));
   return boxes;
 }
 

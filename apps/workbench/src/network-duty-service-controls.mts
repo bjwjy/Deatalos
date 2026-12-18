@@ -45,6 +45,7 @@ function createModePanel(mode: Mode) {
     let draft = drafts.get(target.value);
     if (!draft) {
       draft = document.createElement('div');
+      draft.className = 'calculation-condition-grid';
       draft.innerHTML = study.fields
         .map((f) => calculationNumber(serviceFieldKey(f.key), f.label, f.unit, f.min, f.max))
         .join('');

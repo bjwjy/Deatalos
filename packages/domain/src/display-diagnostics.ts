@@ -278,6 +278,8 @@ export function diagnosticPresentation(d: DisplayDiagnostic, object = '当前工
     if (d.severity === 'info') entry = ['模型与工程信息', d.message, d.suggestion ?? '结合模型说明使用当前结果。'];
     else if (d.severity === 'warning')
       entry = ['需要核对的模型或工程条件', d.message, d.suggestion ?? '核对所指对象与模型条件，保留原始说明。'];
+    else if (d.code === 'CONTROLLER_CONFLICT')
+      entry = ['控制器配置冲突', d.message, '双击控制器检查动作指令，每个目标只能由一个控制器接管。'];
     else if (/PARAMETER|INPUT|VALUE|UNIT|RANGE|STATE_INVALID/.test(d.code))
       entry = [
         '输入未通过验证',

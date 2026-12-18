@@ -4,7 +4,14 @@ import {
   engineeringInputValue,
   networkNumericInitialFields,
 } from './network-engineering-inputs.mjs';
-import { engineeringUnitChoices, networkDefinition, parameterDisplayName, unitDisplayName } from '@hyd/domain';
+import {
+  engineeringUnitChoices,
+  networkDefinition,
+  parameterDisplayName,
+  unitDisplayName,
+  type NetworkComponent,
+  type NetworkInitial,
+} from '@hyd/domain';
 import type { NetworkDraftSession } from '@hyd/application';
 import type { NetworkCanvas } from './network-canvas-controller.mjs';
 import { element, escapeHtml as esc } from './network-dom.mjs';
@@ -53,6 +60,18 @@ const defaults: Readonly<Record<string, readonly string[]>> = {
 };
 const preferenceKey = 'hydraulic-shortcut-fields-v1';
 
+interface ShortcutDraft {
+  readonly definition: NetworkComponent['definition'];
+  // Both saved and edited values use SI. null marks an incomplete number, '' an intentional clear.
+  readonly fields: Map<string, { saved: string; value: string | null }>;
+}
+function savedField(component: NetworkComponent, initial: NetworkInitial | undefined, path: string): string {
+  const [group, key] = path.split('.');
+  if (!group || !key) return '';
+  if (group === 'initial') return String(Object.entries(initial ?? {}).find(([name]) => name === key)?.[1] ?? '');
+  return String(component.parameters[group]?.[key] ?? '');
+}
+
 /** Selection and numeric drafts are view state; applying and locks stay in the properties owner. */
 export function createNetworkShortcutParameters(hooks: Hooks) {
   const root = element('shortcutParameters');
@@ -63,8 +82,39 @@ export function createNetworkShortcutParameters(hooks: Hooks) {
   let editable: boolean | undefined;
   let definitionId = '';
   let chosen: string[] = [];
-  // null marks an incomplete numeric edit. Chromium exposes its value as empty.
-  const drafts = new Map<string, string | null>();
+  const drafts = new Map<string, ShortcutDraft>();
+  let owner: NetworkDraftSession | undefined;
+  let physicsRevision = -1;
+  function reconcileDrafts(editor: NetworkDraftSession): void {
+    if (owner !== editor) {
+      drafts.clear();
+      owner = editor;
+    } else if (drafts.size && editor.physicsRevision !== physicsRevision) {
+      // History can change a hidden field and then restore it before the next selection.
+      const { components, initialConditions } = editor.document.design;
+      const parts = new Map(components.map((part) => [part.id, part]));
+      const initials = new Map(initialConditions.map((entry) => [entry.componentId, entry]));
+      for (const [id, draft] of drafts) {
+        const part = parts.get(id);
+        if (
+          !part ||
+          part.definition.id !== draft.definition.id ||
+          part.definition.version !== draft.definition.version
+        ) {
+          drafts.delete(id);
+          continue;
+        }
+        for (const [path, field] of draft.fields)
+          if (field.saved !== savedField(part, initials.get(id), path)) draft.fields.delete(path);
+        if (!draft.fields.size) drafts.delete(id);
+      }
+    }
+    physicsRevision = editor.physicsRevision;
+  }
+  function showMessage(text: string): void {
+    const message = root.querySelector('[data-shortcut-message]');
+    if (message && message.textContent !== text) message.textContent = text;
+  }
   function fields() {
     const component = current?.component;
     const def = component && networkDefinition(component.definition.id, component.definition.version);
@@ -111,10 +161,10 @@ export function createNetworkShortcutParameters(hooks: Hooks) {
     if (advanced.parentElement !== properties)
       properties.insertBefore(advanced, properties.querySelector('[data-property-drawing]'));
     current = update.current;
-    const revision = String(hooks.editor().physicsRevision);
+    reconcileDrafts(hooks.editor());
+    const revision = String(physicsRevision);
     if (revision !== root.dataset.physicsRevision) root.dataset.physicsRevision = revision;
     if (update.fieldsChanged) {
-      drafts.clear();
       drawFields();
     } else if (current.component && update.locksChanged) {
       syncParameterLocks(root, current.component);
@@ -143,19 +193,13 @@ export function createNetworkShortcutParameters(hooks: Hooks) {
       chosen = readChoice();
     }
     const specs = fields();
+    const pending = drafts.get(component.id)?.fields;
     root.innerHTML = `<div class="c1-object-name">${esc(component.label)}</div><div class="shortcut-fields">${chosen
       .map((path) => {
         const spec = specs.find((s) => s.path === path);
         if (!spec) return '';
-        const initial = current?.initial;
-        const saved =
-          spec.group === 'initial'
-            ? initial
-              ? Object.entries(initial).find(([key]) => key === spec.key)?.[1]
-              : undefined
-            : component.parameters[spec.group]?.[spec.key];
-        const draft = drafts.get(path);
-        const value = draft === undefined ? String(saved ?? '') : (draft ?? '');
+        const draft = pending?.get(path)?.value;
+        const value = draft === undefined ? savedField(component, current?.initial, path) : (draft ?? '');
         return `<div class="c1-field"><label data-engineering-label for="quick-${esc(spec.group)}-${esc(spec.key)}">${spec.group === 'initial' ? '初态 · ' : ''}${esc(parameterDisplayName(spec.key))}</label><div class="c1-field-meta"><small>${esc(unitDisplayName(spec.unit))}</small>${spec.group === 'initial' ? '' : parameterRuleField(component, spec.group, spec.key)}</div><input id="quick-${esc(spec.group)}-${esc(spec.key)}" aria-label="快捷${spec.group === 'initial' ? '初态 ' : ''}${esc(parameterDisplayName(spec.key))}" ${spec.group === 'initial' ? `data-initial="${esc(spec.key)}"` : `data-param="${esc(path)}"`} data-engineering-unit="${esc(spec.unit)}" ${draft === null ? 'data-incomplete-number placeholder="请重新输入数值"' : ''} type="number" step="any" value="${esc(value)}" ${hooks.canvas.editable ? '' : 'disabled'}></div>`;
       })
       .join(
@@ -167,6 +211,7 @@ export function createNetworkShortcutParameters(hooks: Hooks) {
       const label = input.closest('label');
       if (label && spec) bindEngineeringFieldOption(label, spec.unit, spec.key, parameterDisplayName(spec.key));
     }
+    if (chosen.some((path) => pending?.has(path))) showMessage('待应用');
     bindEngineeringInputs(root);
     bindParameterRuleFields(root, (group, key, locked) => hooks.lock(component.id, group, key, locked));
     for (const lock of root.querySelectorAll<HTMLButtonElement>('[data-rule-toggle]')) {
@@ -186,18 +231,27 @@ export function createNetworkShortcutParameters(hooks: Hooks) {
       )
         return;
       const applied = hooks.apply(root);
-      const message = root.querySelector('[data-shortcut-message]');
-      if (message) message.textContent = applied ? '已应用，可撤销。' : '应用未完成；输入保留，请检查诊断。';
+      if (applied) acceptFields(sessionId, component.id, chosen);
+      showMessage(applied ? '已应用，可撤销。' : '应用未完成；输入保留，请检查诊断。');
     });
   }
   function rememberDraft(input: HTMLInputElement): void {
     const path = input.dataset.param ?? (input.dataset.initial ? 'initial.' + input.dataset.initial : undefined);
-    if (!path) return;
+    const component = current?.component;
+    if (!path || !component || !root.contains(input)) return;
     if (input.hasAttribute('data-incomplete-number')) {
       delete input.dataset.incompleteNumber;
       input.removeAttribute('placeholder');
     }
-    drafts.set(path, input.validity.badInput ? null : input.value === '' ? '' : String(engineeringInputValue(input)));
+    const saved = savedField(component, current?.initial, path);
+    const si = engineeringInputValue(input);
+    const value = input.validity.badInput ? null : input.value === '' ? '' : Number.isFinite(si) ? String(si) : null;
+    const draft: ShortcutDraft = drafts.get(component.id) ?? { definition: component.definition, fields: new Map() };
+    if (value === saved) draft.fields.delete(path);
+    else draft.fields.set(path, { saved, value });
+    if (draft.fields.size) drafts.set(component.id, draft);
+    else drafts.delete(component.id);
+    showMessage(chosen.some((key) => draft.fields.has(key)) ? '待应用' : '');
   }
   root.addEventListener('input', (event) => {
     if (event.target instanceof HTMLInputElement) rememberDraft(event.target);
@@ -224,9 +278,17 @@ export function createNetworkShortcutParameters(hooks: Hooks) {
     }
     drawFields();
   });
-  function acceptFields(documentSessionId: string, componentId: string): void {
-    if (!drafts.size || current?.sessionId !== documentSessionId || current.component?.id !== componentId) return;
-    drafts.clear();
+  function acceptFields(documentSessionId: string, componentId: string, submitted?: readonly string[]): void {
+    if (current?.sessionId !== documentSessionId || current.component?.id !== componentId) return;
+    const pending = drafts.get(componentId)?.fields;
+    if (!pending) return;
+    // The full editor replaces the component. The card submits only its currently visible fields.
+    if (submitted) {
+      const count = pending.size;
+      for (const path of submitted) pending.delete(path);
+      if (pending.size === count) return;
+    }
+    if (!submitted || !pending.size) drafts.delete(componentId);
     drawFields();
   }
   return { render, acceptFields };

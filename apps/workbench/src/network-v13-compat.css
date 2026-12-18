@@ -2566,34 +2566,6 @@ html[data-inspector-open='false'] .main #inspectorResize {
   color: var(--theme-muted);
   border-color: var(--theme-border);
 }
-:root[data-palette='coral'] :is(#curve, #curveTools[data-shortcut-view='chart'] #curve-preview) svg rect[fill='white'] {
-  fill: var(--dialog-soft);
-}
-:root[data-palette='coral'] :is(#curve, #curveTools[data-shortcut-view='chart'] #curve-preview) svg [fill='#243943'] {
-  fill: var(--dialog-ink);
-}
-:root[data-palette='coral'] :is(#curve, #curveTools[data-shortcut-view='chart'] #curve-preview) svg [stroke='#e0e6e9'] {
-  stroke: #555b69;
-}
-:root[data-palette='coral'] :is(#curve, #curveTools[data-shortcut-view='chart'] #curve-preview) svg [data-axis] {
-  stroke: #a8b2c3;
-}
-:root[data-palette='coral']
-  :is(#curve, #curveTools[data-shortcut-view='chart'] #curve-preview)
-  svg
-  [data-curve-path='0']:not([stroke='#ffe864']) {
-  stroke: #83dce5;
-}
-:root[data-palette='coral']
-  #curveTools[data-shortcut-view='chart']
-  #curve-preview
-  svg
-  [data-curve-path='1']:not([stroke='#91d7f6']) {
-  stroke: #ffb189;
-}
-:root[data-palette='coral'] #curveTools[data-shortcut-view='chart'] #curve-preview svg rect[fill='#fff'] {
-  fill: var(--dialog-field);
-}
 @media (max-width: 900px) {
   .v13-dialog .valve-config-layout {
     grid-template-columns: 230px minmax(0, 1fr);
@@ -2857,6 +2829,15 @@ html[data-inspector-open='false'] .main #inspectorResize {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px 10px;
 }
+/* Leave room for the native title bar and the project source below the five input rows. */
+@media (max-height: 740px) {
+  #formalExport[data-export-kind='drawing'] #formal-fields > #formal-layout-tab-information-pane {
+    row-gap: 4px;
+  }
+  #formalExport[data-export-kind='drawing'] #formal-layout-tab-information-pane > #formal-edit-title {
+    margin-top: 0;
+  }
+}
 #formalExport[data-export-kind='drawing'] #formal-paper-controls {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
   gap: 8px 10px;
@@ -2962,7 +2943,7 @@ html[data-inspector-open='false'] .main #inspectorResize {
   width: min(1120px, calc(100vw - 32px));
   height: min(690px, calc(100dvh - 32px));
   box-sizing: border-box;
-  max-height: calc(100dvh - 32px);
+  max-height: min(calc(100dvh - 32px), var(--dialog-room));
   padding: 0;
   color: var(--dialog-ink, #263440);
   background: var(--dialog-surface, Canvas);

@@ -20,6 +20,8 @@
     <link rel="stylesheet" href="./network-teaching-demo.css" />
     <link rel="stylesheet" href="./network-v13-compat.css" />
     <link rel="stylesheet" href="./network-v13-shortcuts.css" />
+    <link rel="stylesheet" href="./network-actuator-calculator.css" />
+    <link rel="stylesheet" href="./network-controller-editor.css" />
   </head>
   <body>
     <template
@@ -123,16 +125,15 @@
           <div id="toolCommands" class="menu-popup" popover>
             <details open>
               <summary>计算</summary>
-              <button type="button" data-panel="sizingTools">基础计算…</button
-              ><button type="button" data-panel="dutyTools">多工况计算…</button>
+              <button type="button" id="openProjectCalculation" data-panel="dutyTools">多工况计算…</button>
+              <button type="button" id="openDetailedCalculation">详细工况计算…</button>
             </details>
             <details>
               <summary>AI</summary>
-              <button type="button" data-panel="externalTools" data-ai-mode="advanced">本机连接…</button
-              ><button type="button" data-panel="externalTools" data-ai-mode="ordinary">手动建议…</button>
+              <button type="button" data-panel="externalTools" data-ai-mode="ordinary">从 JSON 生成回路…</button>
+              <button type="button" data-panel="externalTools" data-ai-mode="candidate">修改候选…</button>
             </details>
-            <button type="button" data-panel="externalTools" data-ai-mode="advanced">AI 接入与候选…</button
-            ><button type="button" data-panel="diagnostics">诊断与操作记录…</button>
+            <button type="button" data-panel="diagnostics">诊断与操作记录…</button>
           </div>
           <button
             class="menu-trigger settings-menu"
@@ -487,7 +488,23 @@
           <div id="instanceControls"></div>
           <div id="shortcutParameters"></div>
           <div id="shortcutResults"></div>
-          <div id="shortcutSizing"></div>
+          <div id="shortcutSizing" class="duty-card">
+            <div id="quickInputHome">
+              <div id="actuatorInputs">
+                <label class="duty-picker"
+                  ><span id="estimateSymbol" aria-hidden="true"></span
+                  ><span>执行元件<select id="estimateKind"></select></span
+                ></label>
+                <div class="duty-inputs" id="estimateBasicFields"></div>
+                <div id="estimateActionGroup">
+                  <span id="estimateActionLabel">动作方向</span
+                  ><button type="button" id="estimateAction" aria-pressed="false">伸出</button>
+                </div>
+              </div>
+            </div>
+            <section id="estimateResults" aria-label="工况结果" aria-live="polite"></section>
+            <button id="cardCalculationDetails" type="button" class="c1-link">详细工况计算 ↗</button>
+          </div>
           <div id="shortcutAI"></div>
           <div id="shortcutDiagnostics"></div>
           <div class="section" id="runStatusPanel">
@@ -824,16 +841,11 @@
             >运行来源<select id="exportHistory">
               <option value="current">当前运行</option>
             </select></label
-          ><button id="refreshCurve">读取当前 / 历史记录</button><button id="curve-import">导入曲线数据文件</button
+          ><button id="refreshCurve">读取记录</button><button id="curve-import">导入曲线</button
           ><input id="curve-file" type="file" accept=".hydcurve,.json" hidden />
         </div>
-        <p id="curve-source" class="curve-note">读取运行记录，或导入已有数据文件，无需重跑仿真。</p>
-        <details>
-          <summary>来源详情</summary>
-          <p id="curve-source-details" class="curve-note"></p>
-        </details>
         <fieldset id="curve-settings" class="curve-settings">
-          <label>量值 / 曲线<select id="curve-quantity"></select></label
+          <label>量值<select id="curve-quantity"></select></label
           ><label>图表标题<input id="curve-title" maxlength="160" /></label>
           <label
             >纸张<select id="curve-paper">
@@ -841,9 +853,9 @@
               <option value="A3">A3 横向</option>
               <option value="A2">A2 横向</option>
             </select></label
-          ><label class="curve-check"><input id="curve-explanation" type="checkbox" />打印解释性文字</label>
-          <label>起始时间 s<input id="curve-from" type="number" step="any" /></label
-          ><label>结束时间 s<input id="curve-to" type="number" step="any" /></label>
+          ><label class="curve-check"><input id="curve-explanation" type="checkbox" />附说明</label>
+          <label>开始 (s)<input id="curve-from" type="number" step="any" /></label
+          ><label>结束 (s)<input id="curve-to" type="number" step="any" /></label>
           <details class="curve-advanced">
             <summary>精简与数据范围</summary>
             <div class="curve-settings">
@@ -859,12 +871,12 @@
             </div>
           </details>
         </fieldset>
-        <div class="curve-primary-actions">
-          <button id="curve-apply">立即刷新图表</button><button id="curve-savePdf" disabled>导出 PDF 图</button
-          ><button id="curve-saveSvg" disabled>导出 SVG 图</button
-          ><button id="curve-saveCsv" disabled>导出 CSV 数据</button
-          ><button id="curve-saveData" disabled>保存曲线数据文件</button>
-        </div>
+        <details id="curve-record-details">
+          <summary>数据详情</summary>
+          <p id="curve-source" class="curve-note"></p>
+          <p id="curve-summary" class="curve-note"></p>
+          <p id="curve-source-details" class="curve-note"></p>
+        </details>
         <p id="curve-toolsStatus" role="status" aria-live="polite"></p>
         <div id="curveCompareControls" class="shortcut-curve-sources">
           <label>运行来源<select id="curve-sourceChoice"></select></label>
@@ -875,17 +887,19 @@
         <div class="curve-scope-toolbar">
           <button id="curve-fit" type="button" class="dialog-button" disabled>适合全部</button>
           <span id="curve-scope-range"></span>
-          <button id="curve-scopeCsv" type="button" class="dialog-button" disabled>导出精简 CSV</button>
+          <button id="curve-scopeCsv" type="button" class="dialog-button" title="精简导出当前可见时段" disabled>可见段 CSV</button>
         </div>
         <div id="curveInspectionReadout" class="shortcut-curve-readout"></div>
         <div id="curve-frame">
           <div id="curve-preview" aria-label="曲线预览"></div>
           <div id="curve-hover" role="status" hidden></div>
         </div>
-        <p class="curve-note">
-          设置修改后自动更新图表；此窗口仍使用读取时冻结的数据，导出保存当前已完成的图表设置。
-          移到真实采样点附近查看读数，点击固定标注，再点同一点取消。图中原点为真实零点，不把首个样本连到虚构的零时刻。
-        </p>
+        <div class="curve-primary-actions">
+          <button id="curve-apply">刷新图表</button><button id="curve-savePdf" disabled>导出 PDF</button
+          ><button id="curve-saveSvg" disabled>导出 SVG</button
+          ><button id="curve-saveCsv" disabled>导出 CSV</button
+          ><button id="curve-saveData" disabled>保存曲线</button>
+        </div>
         <div id="curve-keys"></div>
         <details>
           <summary>精确读点与保存位置</summary>
@@ -896,48 +910,94 @@
           <div class="curve-save" id="curve-destination-home">
             <label id="curve-destination-field"
               >保存位置<select id="curve-destination">
-                <option value="project">归档到工程（未保存时选择文件）</option>
+                <option value="project">归档到工程（未保存时另选）</option>
                 <option value="external">选择文件位置…</option>
               </select></label
             >
           </div>
         </details>
-        <details>
-          <summary>数据与精简说明</summary>
-          <p>
-            PDF /
-            SVG与预览使用同一图表设置，只打印固定标注，不打印悬停气泡。CSV保留实际数值与SI来源。曲线数据文件保存所选范围内已有的完整保留样本，导入后可选曲线、时间范围、标注及导出格式，不需要重跑仿真；不会恢复已丢弃数据或修改工程。每文件4MB、最多64条曲线/每条2000点；超出时可选单条或缩小范围。精简仍保护极值、未知边界、控制变化与固定点，不降低求解精度。
-          </p>
-        </details>
+      </div>
+    </dialog>
+    <button id="openActuatorDuty" type="button" hidden>工况计算</button>
+    <button id="openActuatorSize" hidden type="button">尺寸计算</button>
+    <dialog id="detailedActuator" aria-labelledby="detailedActuatorTitle">
+      <div class="dialog-head">
+        <h2 id="detailedActuatorTitle">详细工况计算</h2>
+        <button id="closeDetailedActuator" aria-label="关闭详细工况计算">×</button>
+      </div>
+      <div class="dialog-body actuator-study">
+        <section class="study-input">
+          <h3>动作要求</h3>
+          <div id="detailInputHome"></div>
+          <h3>元件参数</h3>
+          <div class="duty-inputs" id="estimateAdvancedFields"></div>
+        </section>
+        <section class="study-output">
+          <h3>核算结果</h3>
+          <div id="studyStatus" role="status"></div>
+          <table id="studyTable">
+            <thead>
+              <tr>
+                <th>指标</th>
+                <th>当前值</th>
+                <th id="studyReferenceLabel">对照值</th>
+              </tr>
+            </thead>
+            <tbody id="studyRows"></tbody>
+          </table>
+          <p id="studyDifference"></p>
+          <p id="estimateBasis"></p>
+          <div class="study-actions">
+            <button type="button" id="pinEstimate">将当前值设为对照</button
+            ><button type="button" id="clearEstimate">清除对照</button>
+          </div>
+        </section>
       </div>
     </dialog>
     <dialog id="sizingTools" class="calculation-dialog" aria-labelledby="sizingTitle">
       <div class="dialog-head">
-        <h2 id="sizingTitle">基础计算</h2>
-        <button id="close-sizingTools" aria-label="关闭基础计算">×</button>
+        <h2 id="sizingTitle">尺寸计算</h2>
+        <button id="close-sizingTools" aria-label="关闭尺寸计算">×</button>
       </div>
       <div id="sizingForm" class="dialog-body section"></div>
     </dialog>
     <dialog id="dutyTools" class="calculation-dialog" aria-labelledby="dutyTitle">
       <div class="dialog-head">
-        <h2 id="dutyTitle">多工况需求计算</h2>
+        <h2 id="dutyTitle">多工况计算</h2>
         <button id="close-dutyTools" aria-label="关闭多工况计算">×</button>
       </div>
-      <div id="dutyForm" class="dialog-body section"></div>
+      <div id="dutyForm" class="dialog-body section"><div id="basicDutyForm"></div></div>
     </dialog>
     <dialog id="controllerDialog" class="calculation-dialog" aria-labelledby="controllerTitle">
       <div class="dialog-head">
         <strong id="controllerTitle">动态控制器</strong><button id="closeController">关闭</button>
       </div>
-      <div class="dialog-body section">
-        <p>每个控制器对应一个元件，可添加多条动作。多个控制器共用仿真时钟，各自动作。</p>
-        <div id="controllerForm"></div>
-        <p id="controllerMessage" role="status"></p>
-        <div class="toolbar controller-commands">
-          <button id="saveController">保存配置</button><button id="stopControllers">停止自动控制</button>
+      <div class="dialog-body">
+        <div id="controllerForm">
+          <div class="controller-setup"></div>
+          <div class="controller-workspace">
+            <aside aria-label="动作顺序">
+              <div class="controller-order"><strong>动作顺序</strong><span id="controllerCount"></span></div>
+              <div id="controllerStepList" aria-label="动作列表"></div>
+              <button type="button" id="addControllerAction">＋ 添加动作</button>
+              <div id="controllerTiming"></div>
+            </aside>
+            <div id="controllerActions"></div>
+          </div>
         </div>
-        <div id="controllerRuntime" aria-live="polite"></div>
-        <p>暂停、停止、完成或故障均保持最后已确认阀位并停止仿真推进；人工操作阀位或单步会结束自动控制。</p>
+        <details id="controllerProgress" hidden>
+          <summary>运行进度<span></span></summary>
+          <div id="controllerRuntime" aria-live="polite"></div>
+        </details>
+      </div>
+      <div class="v13-dialog-footer">
+        <button id="stopControllers" hidden>停止自动控制</button>
+        <div id="controllerMessage" role="status"></div>
+        <div>
+          <button id="cancelController">取消</button>
+          <button id="saveController">应用</button>
+          <button class="dialog-primary" id="finishController">应用并关闭</button>
+        </div>
       </div>
     </dialog>
     <dialog id="probeDialog" aria-labelledby="probeTitle">
@@ -1035,28 +1095,74 @@
           <section id="appGestureSettings" class="app-settings-section">
             <h3>鼠标笔势</h3>
             <p class="dialog-note">按住右键轻拖唤出圆环，划出圆环执行命令，环内松开取消。轻点右键打开菜单。</p>
-            <div class="gesture-options"><label>方向数<select id="gestureMode"><option value="4">四向</option><option value="8">八向</option></select></label><label>触发灵敏度<select id="gestureSensitivity" title="按住右键后，唤出圆环所需的移动距离"><option value="22">低 · 移动 22 px</option><option value="18">较低 · 移动 18 px</option><option value="14" selected>中 · 移动 14 px</option><option value="10">较高 · 移动 10 px</option><option value="7">高 · 移动 7 px</option></select></label></div>
-            <div class="gesture-sizes">
-              <label for="gestureInner">内环半径 <output id="gestureInnerValue" for="gestureInner"></output><input id="gestureInner" type="range" min="16" max="96" step="1" value="70"></label>
-              <label for="gestureOuter">外环半径 <output id="gestureOuterValue" for="gestureOuter"></output><input id="gestureOuter" type="range" min="56" max="156" step="1" value="115"></label>
-              <button type="button" id="gestureRatioLock" class="parameter-lock" aria-label="锁定内外环比例" aria-pressed="false"></button>
+            <div class="gesture-options">
+              <label
+                >方向数<select id="gestureMode">
+                  <option value="4">四向</option>
+                  <option value="8">八向</option>
+                </select></label
+              ><label
+                >触发灵敏度<select id="gestureSensitivity" title="按住右键后，唤出圆环所需的移动距离">
+                  <option value="22">低 · 移动 22 px</option>
+                  <option value="18">较低 · 移动 18 px</option>
+                  <option value="14" selected>中 · 移动 14 px</option>
+                  <option value="10">较高 · 移动 10 px</option>
+                  <option value="7">高 · 移动 7 px</option>
+                </select></label
+              >
             </div>
-            <div class="gesture-binding-editor"><div class="gesture-preview-frame"><div id="gestureBindings" role="group" aria-label="选择笔势方向"></div></div><div class="gesture-command-panel"><p class="dialog-note">将功能拖到圆环的目标方向</p><div id="gesturePalette" role="group" aria-label="笔势功能"></div><p id="gestureDirection" aria-live="polite"></p></div></div>
+            <div class="gesture-sizes">
+              <label for="gestureInner"
+                >内环半径 <output id="gestureInnerValue" for="gestureInner"></output
+                ><input id="gestureInner" type="range" min="16" max="96" step="1" value="70"
+              /></label>
+              <label for="gestureOuter"
+                >外环半径 <output id="gestureOuterValue" for="gestureOuter"></output
+                ><input id="gestureOuter" type="range" min="56" max="156" step="1" value="115"
+              /></label>
+              <button
+                type="button"
+                id="gestureRatioLock"
+                class="parameter-lock"
+                aria-label="锁定内外环比例"
+                aria-pressed="false"
+              ></button>
+            </div>
+            <div class="gesture-binding-editor">
+              <div class="gesture-preview-frame">
+                <div id="gestureBindings" role="group" aria-label="选择笔势方向"></div>
+              </div>
+              <div class="gesture-command-panel">
+                <p class="dialog-note">将功能拖到圆环的目标方向</p>
+                <div id="gesturePalette" role="group" aria-label="笔势功能"></div>
+                <p id="gestureDirection" aria-live="polite"></p>
+              </div>
+            </div>
             <button type="button" id="resetGestureBindings">恢复默认笔势</button>
-            <p class="dialog-note">T 放置文字，X 进入裁剪。左键划过尾段可裁掉尾段；划过两端已连接的管线可删除整条连接。可连续划线，右键或 Esc 退出，Ctrl+Z 逐笔撤销。</p>
+            <p class="dialog-note">
+              T 放置文字，X 进入裁剪。按住左键划过一根或多根管线，松开一起裁剪。尾段裁到分支点，两端已连接的管线整根删除。
+              右键或 Esc 退出，Ctrl+Z 撤销整笔。
+            </p>
             <p id="gestureSettingsStatus" role="status"></p>
           </section>
           <section id="appAiSettings" class="app-settings-section">
             <h3>AI 控制</h3>
-            <label class="tool-permission"><input id="allowAiOperations" type="checkbox" role="switch" checked /> 启动时默认开启 AI 控制</label>
-            <p class="dialog-note">下次启动工作台时生效。本次 AI 控制可用工具栏的 AI 按钮随时开关。开启后允许 MCP 客户端读取文件夹工程、提交修改候选和控制仿真；修改候选仍需你确认。</p>
+            <label class="tool-permission"
+              ><input id="allowAiOperations" type="checkbox" role="switch" checked /> 启动时默认开启 AI 控制</label
+            >
+            <p class="dialog-note">
+              下次启动工作台时生效。本次 AI 控制可用工具栏的 AI 按钮随时开关。开启后允许 MCP
+              客户端读取文件夹工程、截取当前工作台画面（含应用内弹窗）、提交修改候选和控制仿真。修改候选仍需你确认。
+            </p>
             <p id="toolStatus" role="status"></p>
             <button id="retryAiConnection" type="button" hidden>重试</button>
           </section>
           <section id="appSimulationSettings" class="app-settings-section">
             <h3>低压续算</h3>
             <label><input id="lowPressurePreview" type="checkbox" checked /> 允许自动低压续算</label>
-            <p class="dialog-note">下次初始化时生效。仅油口低压时，系统按原步长尝试续算，用回路已有的油腔跟踪缺油与回填。高压或油腔耗尽时会停机并报告原因。</p>
+            <p class="dialog-note">
+              下次初始化时生效。仅油口低压时，系统按原步长尝试续算，用回路已有的油腔跟踪缺油与回填。高压或油腔耗尽时会停机并报告原因。
+            </p>
           </section>
           <section id="appCurveSettings" class="app-settings-section">
             <h3>默认查看范围</h3>
@@ -1256,7 +1362,8 @@
             元件库”切换并恢复。关闭库不会删除任何工程元件。小画布点击卡片后自动最小化库，方便查看；点标题“□”展开。标题获焦时方向键也可移动。
           </p>
           <p>
-            拖动画布与属性结果区之间的细分隔条连续调整区域；分隔条获焦后可用方向键调宽。双击分隔条，或在「设置 → 外观」点击「恢复右侧面板默认宽度」，即可复位。位置和区域尺寸仅保存在本机，不改工程参数或仿真结果。窄窗口从右上“属性与结果”打开面板，再点“×”收起。
+            拖动画布与属性结果区之间的细分隔条连续调整区域；分隔条获焦后可用方向键调宽。双击分隔条，或在「设置 →
+            外观」点击「恢复右侧面板默认宽度」，即可复位。位置和区域尺寸仅保存在本机，不改工程参数或仿真结果。窄窗口从右上“属性与结果”打开面板，再点“×”收起。
           </p>
           <p>
             画布左→右拖框（蓝色）完全包围元件以选择，右→左拖框（橙色）与线相交即选线；两种方向分别只选对应类型，Shift可追加同类选择。选线后Delete或“编辑→删除”批量删除。Esc取消手势/连接并清除选择。选中元件后空格顺时针旋转90°，多选绕各自中心；Ctrl+C/X复制/剪切元件、节点与内部连线，外部连线不带并提示。Ctrl+V在当前视区中心粘贴，连续粘贴偏移24绘图单位。文字输入框内保留原生快捷键；Enter仍可操作获焦阀位。滚轮缩放，中键平移；右下角“适合全图”或Home显示完整回路。主界面不显示缩放百分比。常用操作在菜单下方，低频操作在多级菜单，鼠标移到顶部菜单文字即展开，点击和键盘操作也保留。按钮悬停高亮、按下有轻微按压反馈；悬停可看短说明，持续运行时运行图标变为跳动短柱和环形流光，暂停、复位或失效后停止；系统“减少动态效果”保留静态运行标记并关闭位移动画；元件库最小化/关闭按钮悬停变色，点击才执行。
@@ -1282,7 +1389,8 @@
             “新连线：理想/物理管”仅决定以后创建的连线。理想连接等压且忽略管损；物理管需填写实际管长、直径等参数，先预览再确认。画线距离不代替真实管长。默认理想，可在设置中恢复默认，不更改旧管路。
           </p>
           <p>
-            依次点击两个油口即可连线。要从分支节点起接，可长按拖到目标，或在画布按 C 后点选两个端点。按 Esc 或点画布空白处可取消当前连线。画面交叉不代表连通。选择对象、拖动、查看和保存不改变有效物理结果；真实参数或拓扑变化后需重新初始化。
+            依次点击两个油口即可连线。要从分支节点起接，可长按拖到目标，或在画布按 C 后点选两个端点。按 Esc
+            或点画布空白处可取消当前连线。画面交叉不代表连通。选择对象、拖动、查看和保存不改变有效物理结果；真实参数或拓扑变化后需重新初始化。
           </p>
           <button data-command="idealMode">恢复新连线默认（理想）</button>
         </section>
@@ -1367,21 +1475,21 @@
         <section data-help-section="advanced" hidden>
           <h3>现有高级工具入口</h3>
           <p>
-            “工具 →
-            计算”打开基础初选或多工况初选；均在独立窗口操作。基础默认按现有缸/马达几何核算单工况需求，尺寸初选才要求选缸。需求核算默认开启“自动补全未填写参数”：唯一泵及执行器自动选定，仍需确认动作方向和阀位。只改关心的数值，手动输入优先，清空恢复自动；可关闭自动配置或点击“恢复全部自动配置”。工程保存转速与教学假设分别标注，计算过程和CSV记录实际SI输入及来源。教学自动配置v1采用缸速1
+            工具 → 计算 → 多工况计算可按工程核算、比较和导出。视图 →
+            状态栏中的工况计算卡片可独立试算一次动作。卡片底部和工具 →
+            计算均可打开详细工况计算，调整元件参数并对照结果。尺寸计算笔势可打开原单缸尺寸估算。需求核算默认开启“自动补全未填写参数”：唯一泵及执行器自动选定，仍需确认动作方向和阀位。只改关心的数值，手动修改或清空的数值会保留。要重新填入默认值，请点击“恢复全部自动配置”。工程保存转速与教学假设分别标注，计算过程和CSV记录实际SI输入及来源。教学自动配置v1采用缸速1
             mm/s、总阻力0.2 kN，马达60 r/min、总阻矩0.1
             N·m，效率1、忽略供油压降、忽略回油损失并按唯一油箱压力作为回油腔压力假设，无唯一压力源时采用2
-            MPa试算预算。这些不是实际工况、实测效率/腔压或供油保证，也不会自动改动负载、阀位或溢流设定；不符合真实要求时请覆盖。多对象不套用首实例，缺可靠来源和非法数值仍定位到字段。新增工况使用独立教学假设，不复制上一阶段的手动目标。先预览，经确认应用可一次撤销；关闭/Esc取消预览，原工程保留。单缸尺寸初选仍需其明确设计目标；这里没有增加恒压源需求核算或任意网络反求能力。
+            MPa试算预算。这些不是实际工况、实测效率/腔压或供油保证，也不会自动改动负载、阀位或溢流设定；不符合真实要求时请覆盖。多对象不套用首实例，缺可靠来源和非法数值仍定位到字段。新增工况使用独立教学假设，不复制上一阶段的手动目标。预览不改变工程。点击“应用所选方案”或“应用此方案”会直接写入工程，关闭窗口不会撤销。需要恢复时请使用“撤销”。单缸尺寸初选仍需其明确设计目标；这里没有增加恒压源需求核算或任意网络反求能力。
           </p>
           <p>
             快捷工具栏“整理”一次整理元件、分支节点与连线，包含重建手动线路，可一次撤销。Ctrl+Shift+L仅整理自动连线，元件、分支节点和手动线路保持原位，输入框内保留文字操作。选中管线后可拖动线段中点调整走向；右键管线可在该处添加折点或恢复自动布线。避障警告悬浮显示，调整遮挡元件或拖动线段中点可手动修补。绘图调整不改变物理管长。
           </p>
           <p>
-            工具栏 AI 按钮可开启或关闭本次 MCP 接入和 AI 仿真控制。启动时默认开启，可在“设置 → AI 控制”中更改下次启动的默认值。
-            切换工程时，旧连接和待确认的候选会退役。改图候选须在工作台逐次确认。可在“工具 → AI 接入与候选”中查看连接和候选。工具
-            → AI → 「手动建议」是客户端无法直接连接时的备用入口。可选工程或元件、填写要求并复制参数提示，粘贴 AI 返回的
-            JSON
-            后，到「修改候选」核对原值、建议值、单位及来源。工程或运行身份改变时重新生成提示。软件不自动发送工程，建议须经确认后应用。
+            工具栏 AI 按钮可开启或关闭本次 MCP 接入。开启后，AI
+            可读取工程、截取工作台画面（含应用内弹窗）和控制仿真。启动时默认开启，可在“设置 → AI
+            控制”中更改下次启动的默认值。 切换工程时，旧连接和待确认的候选会退役。改图候选须在工作台逐次确认。工具 → AI
+            · 从 JSON 生成回路可粘贴元件、节点和连线，预览后确认应用。
           </p>
         </section>
         <section data-help-section="project" hidden>

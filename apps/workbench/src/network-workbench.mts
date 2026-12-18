@@ -63,6 +63,7 @@ import { createNetworkAppSettings } from './network-app-settings.mjs';
 import { createNetworkRecovery } from './network-recovery.mjs';
 import { createNetworkFiles } from './network-file-controller.mjs';
 import { createNetworkSizing } from './network-sizing.mjs';
+import { setupActuatorCalculator } from './network-actuator-calculator.mjs';
 import { createNetworkDuty } from './network-duty.mjs';
 import { createNetworkLayout } from './network-layout.mjs';
 import { createNetworkTools } from './network-tools.mjs';
@@ -266,6 +267,7 @@ const results = createNetworkResults({
   diagnostics: (items) => feedback.show(items),
 });
 const files = createNetworkFiles({
+  pristineStartup: () => editor === startupEditor && editor.revision === 0,
   pressureBands: () => pressureSettings.bands,
   exportDirectory: () => appSettings.exportDirectory,
   editor: () => editor,
@@ -309,7 +311,7 @@ const curvePreview = createNetworkCurvePreview({
   capture: () => simulation.capture,
   refresh: captureForExport,
   // A live capture pins and validates its own accepted point.
-  refreshLive: () => simulation.enqueue(() => simulation.refreshRecords(), 'capture'),
+  refreshLive: () => simulation.enqueue(() => simulation.refreshRecords(undefined, 'automatic-preview'), 'capture'),
   running: () => !simulation.invalidated && simulation.runtime?.running === true,
 });
 const throttleControl = createNetworkThrottleControl({
@@ -341,10 +343,7 @@ const curveTools = createNetworkCurveTools({
   write: (artifact, category, destination) => files.writeArtifact(artifact, category, destination),
 });
 const sizing = createNetworkSizing({
-  exportCatalog: formalExport.openCatalog,
   exportWord: formalExport.openBook,
-  applyDuty: (preview) => commitEdit(() => applyNetworkDuty(editor, preview)),
-  applyGoal: (preview, index) => commitEdit(() => applyNetworkGoal(editor, preview, index)),
   editor: () => editor,
   apply: (preview) => commitEdit(() => applyNetworkSizing(editor, preview)),
   diagnostics: (items) => feedback.show(items, '基础初选'),
@@ -362,7 +361,6 @@ const duty = createNetworkDuty({
   uid,
 });
 const shortcutPanels = createNetworkShortcutPanels({
-  dutyResult: () => sizing.shortcutResult,
   editor: () => editor,
   canvas,
   simulation,
@@ -377,6 +375,12 @@ const layout = createNetworkLayout({
   notify: toast,
 });
 const externalTools = createNetworkTools({
+  shootPanels: {
+    render,
+    openController: controllers.open,
+    openCurve: curveTools.openForShoot,
+    closeCurve: curveTools.closeForShoot,
+  },
   settings: appSettings,
   canvas,
   showDiagnostics: (items, source) => feedback.show(items, source),
@@ -671,6 +675,15 @@ function undoRedo(back: boolean): void {
 }
 
 function setup() {
+  setupActuatorCalculator(
+    () => {
+      const selection = canvas.selected;
+      return selection?.kind === 'component'
+        ? editor.document.design.components.find((c) => c.id === selection.id)?.definition.id
+        : undefined;
+    },
+    () => statusPanels.show('sizing'),
+  );
   for (const [id, controller] of [
     ['sizingTools', sizing],
     ['dutyTools', duty],
@@ -718,8 +731,16 @@ function setup() {
     preview: (reference) =>
       libraryComponentPreview(reference, eligible, valveLibrary.entries, editor.document.design.fluid.densityKgPerM3),
   });
-  $('newProject').addEventListener('click', () => void simulation.enqueue(files.fresh));
-  $('openProject').addEventListener('click', () => void simulation.enqueue(files.open));
+  let leaving = false;
+  const leave = (task: () => Promise<unknown>) => {
+    if (leaving || files.busy) return;
+    leaving = true;
+    void simulation.enqueue(task).finally(() => {
+      leaving = false;
+    });
+  };
+  $('newProject').addEventListener('click', () => leave(files.fresh));
+  $('openProject').addEventListener('click', () => leave(files.open));
   $('saveProject').addEventListener('click', () => void files.save(false));
   $('saveAs').addEventListener('click', () => void files.save(true));
   $('addNode').addEventListener('click', addNode);
@@ -776,9 +797,7 @@ function setup() {
     const target = event.target as HTMLElement;
     if (target.matches('[data-close]')) $('openDialog').hidePopover?.();
   });
-  window.networkFiles.onCloseRequested(() => {
-    void simulation.enqueue(files.close);
-  });
+  window.networkFiles.onCloseRequested(() => leave(files.close));
 }
 editor = session(draft(), uid('session'));
 const startupEditor = editor;
@@ -789,8 +808,9 @@ void files
   .then(async () => {
     render();
     if (await window.networkFiles.hasStartupProject()) {
-      await simulation.enqueue(() => files.open(editor === startupEditor ? 'startup' : 'interactive'));
-      if (editor.document.design.components.length > 0) $('fitAll').click();
+      await simulation.enqueue(async () => {
+        if (await files.open()) canvas.fitAll(false);
+      });
     }
     bindAssociatedFiles({
       project: async (id) => {
@@ -798,8 +818,7 @@ void files
         await simulation.enqueue(async () => {
           if (files.busy || document.querySelector('dialog[open]')) return;
           handled = true;
-          if (await files.open(editor === startupEditor ? 'startup' : 'interactive', undefined, false, id))
-            $('fitAll').click();
+          if (await files.open(undefined, false, id)) canvas.fitAll(false);
         });
         return handled;
       },

@@ -8,6 +8,9 @@ export interface TreeSearchPolicy {
   readonly bendCost?: number;
   readonly crossingCost?: number;
   readonly nearWeight?: number;
+  /** Extra trials only. Keep the ordinary grid and its tie breaks unchanged. */
+  readonly spacing?: 'directional' | 'branch';
+  readonly costLimit?: number;
   readonly maximumGrid?: number;
   readonly maximumExpanded?: number;
 }
@@ -43,6 +46,8 @@ export function shortestTreeAttachment(
     bendCost = 24,
     crossingCost = 512,
     nearWeight = 2,
+    spacing,
+    costLimit = Infinity,
     maximumGrid = 32000,
     maximumExpanded = 24000,
     allowedContacts = [],
@@ -50,12 +55,19 @@ export function shortestTreeAttachment(
 ): TreeSearchResult {
   if (!tracks.length) return { ok: false, reason: 'Empty target tree' };
   const endpoints = tracks.flatMap(({ from, to }) => [from, to]);
+  const pitch = spacing === 'branch' ? 24 : 4;
+  const clearance = spacing === 'directional' ? 12 : pitch;
   const channels = (axis: 'x' | 'y') =>
     [
       ...new Set(
         occupied
           .filter(({ from, to }) => (axis === 'x' ? from.x === to.x : from.y === to.y))
-          .flatMap(({ from }) => [from[axis] - 4, from[axis] + 4, from[axis] - 10, from[axis] + 10]),
+          .flatMap(({ from }) => [
+            from[axis] - pitch,
+            from[axis] + pitch,
+            from[axis] - (pitch + 6),
+            from[axis] + (pitch + 6),
+          ]),
       ),
     ]
       .sort((a, b) => Math.abs(a - start[axis]) - Math.abs(b - start[axis]) || a - b)
@@ -128,7 +140,7 @@ export function shortestTreeAttachment(
     // Preserve the original track order and exact crossing inequalities. The
     // remaining along-axis tests still use the actual adjacent grid points.
     const relevant = occupied.filter(({ from: c, to: d }) => {
-      if (vertical === (c.x === d.x)) return Math.abs(axis - (vertical ? c.x : c.y)) < 4;
+      if (vertical === (c.x === d.x)) return Math.abs(axis - (vertical ? c.x : c.y)) < clearance;
       return vertical
         ? axis > Math.min(c.x, d.x) && axis < Math.max(c.x, d.x)
         : axis > Math.min(c.y, d.y) && axis <= Math.max(c.y, d.y);
@@ -145,7 +157,12 @@ export function shortestTreeAttachment(
         const gap = av ? Math.abs(a.x - c.x) : Math.abs(a.y - c.y);
         const length = av ? overlap(a.y, b.y, c.y, d.y) : overlap(a.x, b.x, c.x, d.x);
         if (gap === 0 && length > 0) return Infinity;
-        if (gap > 0 && gap < 4) cost += nearWeight * length;
+        if (length > 0 && gap > 0 && gap < clearance) {
+          // A horizontal run is separated along y. Its price depends on the
+          // length actually alongside another net, not the number of grid edges.
+          const factor = spacing === 'directional' ? (av ? 1 : 3) * (gap < 4 ? 8 : (clearance - gap) / 8) : 1;
+          cost += nearWeight * factor * length;
+        }
       } else {
         const [v, h] = av
           ? [
@@ -211,6 +228,10 @@ export function shortestTreeAttachment(
   let expanded = 0;
   while (heap.length) {
     const visit = pop();
+    // Only the unit-weight heuristic is an admissible lower bound. Keep
+    // equal-cost attachments in their original deterministic order.
+    if (heuristicWeight === 1 && visit.f > costLimit + 1e-7)
+      return { ok: false, reason: 'Dominated attachment', expanded, size };
     if (visit.cost !== costs[visit.state]) continue;
     if (++expanded > maximumExpanded) return { ok: false, reason: 'Tree A* expansion budget exceeded', expanded };
     const id = Math.floor(visit.state / 3),

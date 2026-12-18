@@ -684,7 +684,16 @@ export type {
 } from './network-tool-interface.js';
 export type { NetworkToolFileOperation } from './network-tool-files.js';
 export { networkToolCommandLimit } from './network-tool-commands.js';
-export { parseNetworkToolRequest } from './network-tool-protocol.js';
+export { parseNetworkToolRequest, isShootRequest, networkShootMethods } from './network-tool-protocol.js';
+export type {
+  NetworkShootRequest,
+  NetworkShootTarget,
+  NetworkShootUiTarget,
+  NetworkShootStep,
+  NetworkShootMove,
+  NetworkShootPanel,
+  NetworkShootEasing,
+} from './network-tool-shoot.js';
 export { networkToolCalculate, networkToolCalculationSchemas } from './network-tool-calculation.js';
 export type { NetworkToolCalculationOperation, NetworkToolCalculationResult } from './network-tool-calculation.js';
 export type {
@@ -824,7 +833,12 @@ export {
   prepareCombinedDutyCalculation,
 } from './network-catalog.js';
 export type { NetworkCatalogPreview } from './network-catalog.js';
-export { NetworkSequenceRun, planNetworkSequence } from './network-sequence.js';
+export {
+  NetworkSequenceRun,
+  planNetworkSequence,
+  controllerOwners,
+  checkControllerTarget,
+} from './network-sequence.js';
 export { NetworkControllerFleet, type ControllerRunView } from './network-controllers.js';
 export { planNetworkProbe, nextNetworkController, type NetworkProbeEdit } from './network-probes.js';
 export { planNetworkDeleteSelection } from './network-editing.js';

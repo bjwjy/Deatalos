@@ -41,6 +41,7 @@ export function planNetworkPilotLockPair(document: unknown, input: unknown): Res
       x: x + 110,
       y,
     },
+    { kind: 'mirror', selection: [{ kind: 'component', id: left }] },
     {
       kind: 'connect',
       id: first,
@@ -74,8 +75,8 @@ export function planNetworkPilotLockPair(document: unknown, input: unknown): Res
         mode: 'manual',
         points: [
           { x: x + 110, y: y + 100 },
-          { x: x - 190, y: y + 100 },
-          { x: x - 190, y },
+          { x: x - 22, y: y + 100 },
+          { x: x - 22, y },
         ],
       },
     },

@@ -8,7 +8,7 @@ const fromNode = (edge: NetworkConnection, id: string) => edge.from.kind === 'no
 
 // Follow every incident ideal route from this node up to its first divergence.
 // A vertex in one polyline may be in the middle of a segment in another.
-export function sharedTail(project: NetworkProject, id: string, tracks: readonly TrimTrack[]) {
+export function sharedTail(id: string, tracks: readonly TrimTrack[]) {
   if (tracks.length < 2 || tracks.some((track) => track.edge.kind !== 'ideal')) return;
   const paths = tracks.map(({ edge, points }) => {
     const forward = fromNode(edge, id);
@@ -38,46 +38,74 @@ export function sharedTail(project: NetworkProject, id: string, tracks: readonly
   const existing = end && (end.forward ? end.edge.to : end.edge.from);
   const remaining = paths.filter((path) => path !== end);
   if (!existing && remaining.length < 2) return;
-  const cut = cursor;
-  const replacementRoutes = new Map<string, NetworkRoute>();
-  // Preserve the drawn suffix, including the surviving manual bends, in the edge's original direction.
-  for (const path of remaining) {
-    const rest = [cut, ...path.points.slice(path.index)];
-    if (!path.forward) rest.reverse();
+  return { id, prefix, length, existing, cut: cursor, consumed: end?.edge.id };
+}
+export type SharedTail = NonNullable<ReturnType<typeof sharedTail>>;
+
+export function clipTrack(points: readonly Point[], start: number, end: number): Point[] {
+  function skip(points: readonly Point[], length: number): Point[] {
+    for (let i = 1; i < points.length; i++) {
+      const a = points[i - 1]!,
+        b = points[i]!,
+        span = distance(a, b);
+      if (!span) continue;
+      if (length < span)
+        return [{ x: a.x + ((b.x - a.x) * length) / span, y: a.y + ((b.y - a.y) * length) / span }, ...points.slice(i)];
+      length -= span;
+    }
+    return [];
+  }
+  return skip(skip(points, start).reverse(), end).reverse();
+}
+
+// Clip both ends on the original drawing, after excluding individually removed branches.
+export function applySharedTails(
+  project: NetworkProject,
+  tracks: readonly TrimTrack[],
+  tails: readonly SharedTail[],
+): NetworkProject | undefined {
+  const cuts = new Map(tails.map((tail) => [tail.id, tail]));
+  const consumed = new Set(tails.map((tail) => tail.consumed));
+  const nodes = project.design.nodes.filter((node) => !cuts.has(node.id));
+  const positions = project.layout.nodes.filter((node) => !cuts.has(node.nodeId));
+  const endpoints = new Map<string, NetworkEndpoint>();
+  function rebind(tail: SharedTail): NetworkEndpoint {
+    if (tail.existing) return tail.existing;
+    const previous = endpoints.get(tail.id);
+    if (previous) return previous;
+    const id = 'j_' + crypto.randomUUID().replaceAll('-', '');
+    nodes.push({ id, kind: 'ideal-hydraulic', label: '' });
+    positions.push({ nodeId: id, ...tail.cut });
+    const endpoint = { kind: 'node' as const, nodeId: id };
+    endpoints.set(tail.id, endpoint);
+    return endpoint;
+  }
+  const drawn = new Map(tracks.map((track) => [track.edge.id, track.points]));
+  const connections: NetworkConnection[] = [];
+  const replacements = new Map<string, NetworkRoute>();
+  for (const edge of project.design.connections) {
+    if (consumed.has(edge.id)) continue;
+    const start = edge.from.kind === 'node' && cuts.get(edge.from.nodeId);
+    const end = edge.to.kind === 'node' && cuts.get(edge.to.nodeId);
+    if (!start && !end) {
+      connections.push(edge);
+      continue;
+    }
+    const rest = clipTrack(drawn.get(edge.id)!, start ? start.length : 0, end ? end.length : 0);
+    if (rest.length < 2) return;
     const interior = rest.slice(1, -1),
       a = rest[0]!,
       b = rest.at(-1)!;
     if (!interior.length) interior.push({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 });
-    replacementRoutes.set(path.edge.id, { connectionId: path.edge.id, mode: 'manual', points: interior });
+    replacements.set(edge.id, { connectionId: edge.id, mode: 'manual', points: interior });
+    connections.push({ ...edge, from: start ? rebind(start) : edge.from, to: end ? rebind(end) : edge.to });
   }
+  const routes = project.layout.routes.filter(
+    (route) => !consumed.has(route.connectionId) && !replacements.has(route.connectionId),
+  );
   return {
-    prefix,
-    length,
-    apply(): NetworkProject {
-      const endpoint: NetworkEndpoint = existing ?? {
-        kind: 'node',
-        nodeId: 'j_' + crypto.randomUUID().replaceAll('-', ''),
-      };
-      const rebound = project.design.connections
-        .filter((edge) => edge.id !== end?.edge.id)
-        .map((edge) => {
-          if (!replacementRoutes.has(edge.id)) return edge;
-          return fromNode(edge, id) ? { ...edge, from: endpoint } : { ...edge, to: endpoint };
-        });
-      const nodes = project.design.nodes.filter((node) => node.id !== id);
-      const positions = project.layout.nodes.filter((node) => node.nodeId !== id);
-      if (!existing && endpoint.kind === 'node') {
-        nodes.push({ id: endpoint.nodeId, kind: 'ideal-hydraulic', label: '' });
-        positions.push({ nodeId: endpoint.nodeId, ...cut });
-      }
-      const routes = project.layout.routes.filter(
-        (route) => route.connectionId !== end?.edge.id && !replacementRoutes.has(route.connectionId),
-      );
-      return {
-        ...project,
-        design: { ...project.design, nodes, connections: rebound },
-        layout: { ...project.layout, nodes: positions, routes: [...routes, ...replacementRoutes.values()] },
-      };
-    },
+    ...project,
+    design: { ...project.design, nodes, connections },
+    layout: { ...project.layout, nodes: positions, routes: [...routes, ...replacements.values()] },
   };
 }

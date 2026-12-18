@@ -24,8 +24,13 @@ const failure = (code: string, message: string): Result<never> => ({
   diagnostics: [diagnostic(code, '/document', message)],
 });
 export type NetworkHistoryViewport = 'preserve-current' | 'restore-snapshot';
+const historyCountLimit = 40;
+const historyByteLimit = 32 * 1024 * 1024;
+// Preserve the existing budget measure: two bytes per canonical UTF-16 code unit, excluding updatedAt.
+const snapshotBytes = (content: string) => content.length * 2;
 type Edit = {
   readonly document: NetworkProject;
+  readonly bytes: number;
   readonly physical: boolean;
   readonly viewport: NetworkHistoryViewport;
 };
@@ -106,6 +111,9 @@ export class NetworkDraftSession {
       kind,
     );
   }
+  #historyEntry(physical: boolean, viewport: NetworkHistoryViewport): Edit {
+    return { document: this.#document, bytes: snapshotBytes(this.#content), physical, viewport };
+  }
   commit(
     candidate: unknown,
     expectedRevision = this.#revision,
@@ -135,15 +143,23 @@ export class NetworkDraftSession {
     const content = networkDocumentContent(parsed.value);
     if (content === this.#content) return { ok: true, value: true };
     if (kind !== 'view') {
-      const bytes =
-        2 *
-        [...this.#undo.map((edit) => edit.document), this.#document, parsed.value].reduce(
-          (n, document) => n + networkDocumentContent(document).length,
-          0,
+      const current = this.#historyEntry(kind === 'physical', viewport);
+      let remaining = historyByteLimit - current.bytes - snapshotBytes(content);
+      if (remaining < 0)
+        return failure(
+          'HISTORY_LIMIT',
+          '本次编辑前后的快照合计超过 32 MiB，未提交。请减少本次新增内容或拆分工程后重试。',
         );
-      if (bytes > 32 * 1024 * 1024) return failure('HISTORY_LIMIT', '快照超出历史预算。');
-      this.#undo.push({ document: this.#document, physical: kind === 'physical', viewport });
-      if (this.#undo.length > 40) this.#undo.shift();
+      // Keep a contiguous suffix. A rejected edit must leave both stacks intact.
+      let start = this.#undo.length;
+      const oldest = Math.max(0, start + 1 - historyCountLimit);
+      while (start > oldest) {
+        const edit = this.#undo[start - 1];
+        if (!edit || edit.bytes > remaining) break;
+        remaining -= edit.bytes;
+        start--;
+      }
+      this.#undo = [...this.#undo.slice(start), current];
       this.#redo = [];
     }
     this.#document = parsed.value;
@@ -155,7 +171,7 @@ export class NetworkDraftSession {
   #travel(from: Edit[], to: Edit[]): boolean {
     const before = from.pop();
     if (!before) return false;
-    to.push({ document: this.#document, physical: before.physical, viewport: before.viewport });
+    to.push(this.#historyEntry(before.physical, before.viewport));
     // Ordinary navigation survives engineering history. An explicit viewport edit owns its own reversible camera change.
     const { viewport: _historicalViewport, ...layout } = before.document.layout;
     this.#document =

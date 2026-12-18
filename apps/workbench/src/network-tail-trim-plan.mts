@@ -1,32 +1,21 @@
-import { planNetworkDeleteSelection } from '@hyd/application';
-import type { NetworkProject } from '@hyd/domain';
+import { networkDeleteSelection } from '@hyd/application';
+import { parseNetworkProject, type NetworkProject } from '@hyd/domain';
 import type { Point, Selection } from './network-cad.mjs';
-import { sharedTail, type TrimTrack } from './network-shared-tail.mjs';
+import { sharedTail, clipTrack, applySharedTails, type SharedTail, type TrimTrack } from './network-shared-tail.mjs';
 
 export interface TrimTarget {
   selection: Selection[];
   preview?: readonly (readonly Point[])[];
   apply(): NetworkProject | undefined;
 }
-type Prefix = { length: number; target: TrimTarget };
-type Track = TrimTrack & { ordinary?: TrimTarget; start?: Prefix; end?: Prefix };
+type Part = Pick<TrimTarget, 'selection' | 'preview'> & ({ remove: Selection[] } | { shared: SharedTail });
+type Prefix = { length: number; target: Part };
+type Track = TrimTrack & { ordinary?: Part; start?: Prefix; end?: Prefix };
 const distance = (a: Point, b: Point) => Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
 // Draw only the portion that disappears when the selected edge owns the visible
 // copy of a shared trunk. The other ideal connections still carry that trunk.
 function exclusivePath(track: Track): Point[] {
-  function skip(points: readonly Point[], length: number): Point[] {
-    for (let i = 1; i < points.length; i++) {
-      const a = points[i - 1]!,
-        b = points[i]!,
-        span = distance(a, b);
-      if (!span) continue;
-      if (length < span)
-        return [{ x: a.x + ((b.x - a.x) * length) / span, y: a.y + ((b.y - a.y) * length) / span }, ...points.slice(i)];
-      length -= span;
-    }
-    return [];
-  }
-  return skip(skip(track.points, track.start?.length ?? 0).reverse(), track.end?.length ?? 0).reverse();
+  return clipTrack(track.points, track.start?.length ?? 0, track.end?.length ?? 0);
 }
 export function tailStrokeTargets(project: NetworkProject, route: (id: string) => readonly Point[]) {
   const tracks: Track[] = project.design.connections.map((edge) => ({ edge, points: route(edge.id) }));
@@ -40,16 +29,16 @@ export function tailStrokeTargets(project: NetworkProject, route: (id: string) =
         if (adjacent) adjacent.push(track);
         else byNode.set(e.nodeId, [track]);
       }
-  const sharedNodes = new Set<string>();
+  const sharedNodes = new Map<string, Prefix>();
   for (const [id, adjacent] of byNode) {
     if (adjacent.length < 2 || protectedNodes.has(id)) continue;
-    const shared = sharedTail(project, id, adjacent);
+    const shared = sharedTail(id, adjacent);
     if (!shared) continue;
-    sharedNodes.add(id);
     const prefix = {
       length: shared.length,
-      target: { selection: [{ kind: 'node' as const, id }], preview: [shared.prefix], apply: shared.apply },
+      target: { selection: [{ kind: 'node' as const, id }], preview: [shared.prefix], shared },
     };
+    sharedNodes.set(id, prefix);
     for (const track of adjacent) {
       if (track.edge.from.kind === 'node' && track.edge.from.nodeId === id) track.start = prefix;
       else track.end = prefix;
@@ -87,15 +76,12 @@ export function tailStrokeTargets(project: NetworkProject, route: (id: string) =
       track = next[0] === track ? next[1]! : next[0]!;
     }
     const partial = chain.filter((member) => member.start || member.end);
-    const target: TrimTarget = {
+    const target: Part = {
       selection: selection.filter(
         (item) => item.kind !== 'connection' || !partial.some((member) => member.edge.id === item.id),
       ),
       preview: partial.map(exclusivePath).filter((path) => path.length > 1),
-      apply() {
-        const result = planNetworkDeleteSelection(project, selection);
-        return result.ok ? result.value : undefined;
-      },
+      remove: selection,
     };
     for (const member of chain) member.ordinary = target;
   }
@@ -114,10 +100,7 @@ export function tailStrokeTargets(project: NetworkProject, route: (id: string) =
     track.ordinary = {
       selection: shared ? [] : selection,
       preview: shared ? [exclusivePath(track)].filter((points) => points.length > 1) : [],
-      apply() {
-        const result = planNetworkDeleteSelection(project, selection);
-        return result.ok ? result.value : undefined;
-      },
+      remove: selection,
     };
   }
   const segments = tracks.flatMap((track) => {
@@ -131,11 +114,13 @@ export function tailStrokeTargets(project: NetworkProject, route: (id: string) =
       return length ? [{ track, start, end, length, at, total }] : [];
     });
   });
-  // null is a permanent veto for this stroke. Each actual crossing must point
-  // to the same topological tail, including coincident routes hidden by the renderer.
+  // A chain, bend or common trunk is one target, even on a return pass.
+  const hits = new Set<Part>();
   let choice: TrimTarget | undefined | null;
   return (a: Point, b: Point) => {
     if (choice === null || (a.x === b.x && a.y === b.y)) return choice;
+    const previousSize = hits.size;
+    const crossings = new Map<number, Part>();
     const dx = b.x - a.x,
       dy = b.y - a.y;
     for (const { track, start, end, length, at, total } of segments) {
@@ -167,12 +152,35 @@ export function tailStrokeTargets(project: NetworkProject, route: (id: string) =
         hit = atHit === track.start.length ? undefined : track.start.target;
       if (track.end && total - atHit <= track.end.length)
         hit = total - atHit === track.end.length ? undefined : track.end.target;
-      if (!hit || (choice && hit !== choice)) {
-        choice = null;
-        break;
-      }
-      choice = hit;
+      // Distinct lines at the same point are ambiguous. A veto cancels the entire stroke.
+      const key = Math.round(t * 1e9);
+      const other = crossings.get(key);
+      if (!hit || (other && other !== hit)) return (choice = null);
+      crossings.set(key, hit);
+      hits.add(hit);
     }
+    if (choice === null || previousSize === hits.size) return choice;
+    const parts = [...hits];
+    const preview = parts.flatMap((part) => part.preview ?? []);
+    // The common span also vanishes when its last carriers are all deleted.
+    // Keep an untouched origin node, even when its branches disappear.
+    for (const [id, { target }] of sharedNodes) {
+      if (!hits.has(target) && byNode.get(id)!.every((track) => track.ordinary && hits.has(track.ordinary)))
+        preview.push(...(target.preview ?? []));
+    }
+    choice = {
+      selection: parts.flatMap((part) => part.selection),
+      preview,
+      apply() {
+        const remove = parts.flatMap((part) => ('remove' in part ? part.remove : []));
+        const tails = parts.flatMap((part) => ('shared' in part ? [part.shared] : []));
+        const remaining = remove.length ? networkDeleteSelection(project, remove) : project;
+        const candidate = tails.length ? applySharedTails(remaining, tracks, tails) : remaining;
+        if (!candidate) return;
+        const result = parseNetworkProject(candidate);
+        return result.ok ? result.value : undefined;
+      },
+    };
     return choice;
   };
 }

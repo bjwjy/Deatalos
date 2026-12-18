@@ -25,6 +25,7 @@ import { requestNetworkFile, parseExportReply } from './network-service-client.m
 
 interface FileHooks {
   editor(): NetworkDraftSession;
+  pristineStartup(): boolean;
   pressureBands(): PressureBands;
   draft(): NetworkProject;
   uid(prefix: string): string;
@@ -124,23 +125,45 @@ export function createNetworkFiles(
       $('saveAs').removeAttribute('disabled');
     }
   }
+  /** A discard decision authorizes only this transition. Never clear dirty state before adoption. */
+  async function beginLeave(reason: 'open' | 'new' | 'restore' | 'close'): Promise<boolean> {
+    if (fileBusy) return false;
+    const owner = hooks.editor(),
+      revision = owner.revision;
+    const unchanged = () => hooks.editor() === owner && owner.revision === revision;
+    if (owner.dirty && !hooks.pristineStartup()) {
+      fileBusy = true;
+      let decision: unknown;
+      try {
+        decision = await window.networkFiles.leaveDecision(reason);
+      } catch {
+        hooks.toast('无法确认保存选择，当前工程保留。');
+        return false;
+      } finally {
+        fileBusy = false;
+      }
+      if (!unchanged()) {
+        hooks.toast('工程已有新修改，已取消操作。');
+        return false;
+      }
+      if (decision === 'save') {
+        if (!(await save()) || !unchanged() || owner.dirty) return false;
+      } else if (decision !== 'discard') {
+        hooks.toast('已取消操作，当前工程保留。');
+        return false;
+      }
+    }
+    fileBusy = true;
+    return true;
+  }
   async function open(
-    mode: 'interactive' | 'startup' = 'interactive',
     transition?: NetworkProjectTransition,
     importCopy = false,
     associatedId?: string,
   ): Promise<boolean> {
-    if (fileBusy) return false;
+    if (!(await beginLeave('open'))) return false;
     hooks.clearDiagnostics();
     hooks.renderFeedback();
-    const editor = hooks.editor();
-    if (
-      editor.dirty &&
-      (mode === 'interactive' || editor.revision !== 0) &&
-      !confirm('当前工程尚未保存。取消打开操作可保留当前内容；继续后再选择文件。')
-    )
-      return false;
-    fileBusy = true;
     const main = documentElement();
     main.inert = true;
     try {
@@ -186,11 +209,9 @@ export function createNetworkFiles(
     }
   }
   async function fresh(transition?: NetworkProjectTransition): Promise<boolean> {
-    if (fileBusy) return false;
-    if (hooks.editor().dirty && !confirm('当前工程尚未保存。继续新建将保留当前工程文件但清空工作台。')) return false;
+    if (!(await beginLeave('new'))) return false;
     const document = hooks.draft(),
       sessionId = hooks.uid('session');
-    fileBusy = true;
     const main = documentElement();
     main.inert = true;
     try {
@@ -233,8 +254,7 @@ export function createNetworkFiles(
       hooks.toast('恢复副本无法读取，当前工程保留。');
       return false;
     }
-    if (hooks.editor().dirty && !confirm('当前工程有未保存内容。确定打开所选恢复副本吗？')) return false;
-    fileBusy = true;
+    if (!(await beginLeave('restore'))) return false;
     const main = documentElement();
     main.inert = true;
     try {
@@ -243,6 +263,7 @@ export function createNetworkFiles(
       if (transition && !(await transition.beforeStart(nextSession, requestId))) return false;
       await activate(session.value.document, nextSession, transition ? requestId : undefined);
       filePath = '';
+      requiresFolderSave = true;
       hooks.adopt(session.value);
       if (transition) await transition.adopted(nextSession, requestId);
       hooks.toast('已打开恢复副本，可另存为新工程。');
@@ -360,17 +381,17 @@ export function createNetworkFiles(
     }
   }
   async function close(): Promise<void> {
-    if (hooks.editor().dirty) {
-      if (confirm('当前网络工程尚未保存。确定先保存再关闭软件吗？取消后可选择放弃修改。')) {
-        if (!(await save(false))) return;
-      } else if (!confirm('确定放弃未保存修改并关闭软件吗？取消则保留当前工作台。')) {
-        hooks.toast('已取消关闭；当前工程与运行状态保留。');
-        return;
-      }
+    if (!(await beginLeave('close'))) return;
+    const owner = hooks.editor(),
+      revision = owner.revision;
+    try {
+      await hooks.checkpointCurve?.();
+      if (owner !== hooks.editor() || owner.revision !== revision) return;
+      const result = await request({ action: 'close', sessionId: owner.documentSessionId });
+      if (result.status === 'error') hooks.diagnostics(result.diagnostics, '关闭');
+    } finally {
+      finishFileOperation();
     }
-    await hooks.checkpointCurve?.();
-    const result = await request({ action: 'close', sessionId: hooks.editor().documentSessionId });
-    if (result.status === 'error') hooks.diagnostics(result.diagnostics, '关闭');
   }
   return {
     activate,

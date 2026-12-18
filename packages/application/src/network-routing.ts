@@ -1,6 +1,7 @@
 import {
   diagnostic,
   networkComponentBounds,
+  networkComponentPresentationBounds,
   networkPortAnchor,
   type NetworkEndpoint,
   type NetworkProject,
@@ -303,6 +304,94 @@ export function followManualRouteEndpoints(
 export function drawingNodeObstacle(p: NetworkProject['layout']['nodes'][number]): DrawingObstacle {
   return { id: 'node:' + p.nodeId, left: p.x - 12, right: p.x + 12, top: p.y - 12, bottom: p.y + 12 };
 }
+/** The unloading valve's T outlet moved to the opposite side. Older files store
+ * no symbol revision, so repair only paths that actually reenter this valve.
+ * The supplied points are oriented from T, regardless of the connection order. */
+function repairReturnOutlet(
+  project: NetworkProject,
+  componentId: string,
+  path: readonly DrawingPoint[],
+  anchors: readonly DrawingPoint[],
+  farExit: DrawingPoint,
+  obstacles: readonly DrawingObstacle[],
+): Result<readonly DrawingPoint[]> {
+  const c = project.design.components.find((v) => v.id === componentId);
+  const placement = project.layout.components.find((p) => p.componentId === componentId);
+  const port = c && placement && networkPortAnchor(c, placement, 'T');
+  const body = obstacles.find((r) => r.id === componentId);
+  const blocked = (): Result<never> => ({
+    ok: false,
+    diagnostics: [diagnostic('ROUTE_BLOCKED', '/layout/routes', '卸荷阀 T 口回油线受阻，请调整附近折点或元件间距。')],
+  });
+  if (!c || !placement || !port || !body) return blocked();
+  const clearBody = (points: readonly DrawingPoint[]) =>
+    points.slice(1).every((p, i) => drawingSegmentClear(points[i]!, p, [body]));
+  const check = compact(path, 'manual');
+  const second = check[1];
+  if (
+    second &&
+    !inside(second, body) &&
+    (port.dx ? second.y === port.y : second.x === port.x) &&
+    (second.x - port.x) * port.dx + (second.y - port.y) * port.dy > 0 &&
+    clearBody(check.slice(1))
+  )
+    return { ok: true, value: path };
+  // Only discard obsolete elbows inside the symbol. Preserve every reachable
+  // manual anchor from the first exterior point onwards, including its order.
+  const far = path.at(-1)!;
+  const join = anchors.find((p) => !inside(p, body));
+  const start = join && !same(join, far) ? path.findIndex((p) => same(p, join)) : -1;
+  const tail = start > 0 ? path.slice(start) : [far];
+  if (!clearBody(tail)) return blocked();
+  const target = start > 0 ? tail[0]! : farExit;
+  if (!same(target, tail[0]!) && !drawingSegmentClear(target, far, [body])) return blocked();
+  const others = obstacles.filter((o) => o.id !== componentId);
+  const next = tail[1];
+  if (next) {
+    // Do not retrace the first protected segment when arriving at its elbow.
+    const x = next.x === target.x ? 8 : 0,
+      y = next.y === target.y ? 8 : 0;
+    others.push({
+      id: 'return-tail',
+      left: Math.min(next.x, target.x) - x,
+      right: Math.max(next.x, target.x) + x,
+      top: Math.min(next.y, target.y) - y,
+      bottom: Math.max(next.y, target.y) + y,
+    });
+  }
+  const visible = networkComponentPresentationBounds(c, placement) ?? body;
+  const margin = {
+    id: componentId,
+    left: visible.left - 6,
+    right: visible.right + 6,
+    top: visible.top - 6,
+    bottom: visible.bottom + 6,
+  };
+  // Faraway symbols should not exhaust the visibility grid for a local
+  // repair. Verify the resulting segments against all obstacles below.
+  const nearby = others.filter(
+    (o) =>
+      o.right >= Math.min(margin.left, target.x) &&
+      o.left <= Math.max(margin.right, target.x) &&
+      o.bottom >= Math.min(margin.top, target.y) &&
+      o.top <= Math.max(margin.bottom, target.y),
+  );
+  // Prefer clearance from upright port lettering, but allow a tight existing
+  // anchor to use the registered solid envelope without moving the anchor.
+  for (const box of [margin, body]) {
+    const exit = {
+      x: port.dx < 0 ? box.left : port.dx > 0 ? box.right : port.x,
+      y: port.dy < 0 ? box.top : port.dy > 0 ? box.bottom : port.y,
+    };
+    if (!drawingSegmentClear(port, exit, others)) continue;
+    const detour = orthogonalDrawingPath(exit, target, [...nearby, box]);
+    if (!detour.ok || !detour.value.slice(1).every((p, i) => drawingSegmentClear(detour.value[i]!, p, others)))
+      continue;
+    const lead = compact([path[0]!, ...detour.value], 'manual');
+    return { ok: true, value: [...lead, ...tail.slice(same(target, tail[0]!) ? 1 : 0)] };
+  }
+  return blocked();
+}
 /** Auto avoidance is derived from the saved mode/current layout, shared by canvas and SVG.
  * Only endpoint owners may be crossed on the registered outward port stub. Manual anchors stay exact. */
 function routeConnection(
@@ -319,7 +408,17 @@ function routeConnection(
     route = override ?? project.layout.routes.find((r) => r.connectionId === id);
   if (!a || !b)
     return { ok: false, diagnostics: [diagnostic('ROUTE_INVALID', '/layout/routes', '油口或节点缺少布局。')] };
-  if (route?.mode !== 'avoid') return { ok: true, value: basicDrawingRoute(a, b, route) };
+  const legacy = route?.mode !== 'avoid' ? basicDrawingRoute(a, b, route) : undefined;
+  const returnId = (e: NetworkEndpoint) =>
+    legacy &&
+    e.kind === 'port' &&
+    e.portId === 'T' &&
+    project.design.components.find((c) => c.id === e.componentId)?.typeId === 'pilot-unloading-valve'
+      ? e.componentId
+      : undefined;
+  const from = returnId(edge.from),
+    to = returnId(edge.to);
+  if (legacy && !from && !to) return { ok: true, value: legacy };
   // Match the validated tight-layout router: registered symbol envelopes are the
   // obstacles, with no extra inflation. This also keeps fallback paths usable after a drag.
   const obstacles = networkDrawingObstacles(project);
@@ -341,6 +440,15 @@ function routeConnection(
   }
   const sa = stub(edge.from, a),
     sb = stub(edge.to, b);
+  if (legacy) {
+    const anchors = route?.mode === 'manual' ? route.points : [];
+    const first = from
+      ? repairReturnOutlet(project, from, legacy, anchors, sb, obstacles)
+      : { ok: true as const, value: legacy };
+    if (!first.ok || !to) return first;
+    const last = repairReturnOutlet(project, to, [...first.value].reverse(), [...anchors].reverse(), sa, obstacles);
+    return last.ok ? { ok: true, value: [...last.value].reverse() } : last;
+  }
   const others = (e: NetworkEndpoint) => obstacles.filter((r) => e.kind !== 'port' || r.id !== e.componentId);
   if (!drawingSegmentClear(a, sa, others(edge.from)) || !drawingSegmentClear(sb, b, others(edge.to)))
     return {
@@ -374,6 +482,7 @@ function routeConnection(
  * Remaining orthogonal paths penalise crossings and coincident tracks, shared by canvas and SVG. */
 export const networkTreeGeometry: TreeGeometry = {
   obstacles: networkDrawingObstacles,
+  componentBounds: networkComponentBounds,
   position: networkEndpointPosition,
   clear: drawingSegmentClear,
 };

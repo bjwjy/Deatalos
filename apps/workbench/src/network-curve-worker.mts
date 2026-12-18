@@ -91,7 +91,7 @@ function prepare(input: unknown) {
     plot: plot.ok ? plot.value : null,
     indices: plan.indices,
     figure: figure.value,
-    summary: `${plan.samples.length}个实际样本，出图/CSV保留${plan.indices.length}点；精简误差${Number((plan.maximumError * 100).toPrecision(4))}%量程。数据文件另存完整保留样本。`,
+    summary: `出图与 CSV · ${plan.samples.length} 点精简至 ${plan.indices.length} 点，误差 ${Number((plan.maximumError * 100).toPrecision(4))}% 量程。曲线文件保留范围内全部样本。`,
   };
 }
 self.onmessage = (event: MessageEvent<unknown>) => {

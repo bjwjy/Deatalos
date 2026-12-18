@@ -1,10 +1,12 @@
-import type { NetworkEndpoint, NetworkProject } from '@hyd/domain';
+import type { NetworkEndpoint, NetworkProject, networkComponentBounds } from '@hyd/domain';
 import type { DrawingObstacle, DrawingPoint, DrawingSegment } from './network-routing.js';
 
 export type Point = DrawingPoint;
 export type Track = DrawingSegment & { readonly netId: string };
 export type Box = Omit<DrawingObstacle, 'id'>;
 export interface TreeGeometry {
+  /** Optional fast path when the obstacle depends only on one placement. */
+  readonly componentBounds?: typeof networkComponentBounds;
   obstacles(project: NetworkProject): readonly DrawingObstacle[];
   position(project: NetworkProject, endpoint: NetworkEndpoint): Point | null;
   clear(a: Point, b: Point, boxes: readonly Box[]): boolean;
@@ -22,6 +24,23 @@ export const onSegment = (p: Point, a: Point, b: Point): boolean =>
   (a.x === b.x && p.x === a.x && between(p.y, a.y, b.y)) || (a.y === b.y && p.y === a.y && between(p.x, a.x, b.x));
 export const segments = (points: readonly Point[]): DrawingSegment[] =>
   points.slice(1).map((to, i) => ({ from: required(points[i]), to }));
+/** Measure the visible length under a label. A touch on its boundary costs nothing. */
+export function segmentLengthInside(a: Point, b: Point, box: Box): number {
+  if (a.x === b.x) {
+    return a.x > box.left && a.x < box.right
+      ? Math.max(0, Math.min(box.bottom, Math.max(a.y, b.y)) - Math.max(box.top, Math.min(a.y, b.y)))
+      : 0;
+  }
+  return a.y > box.top && a.y < box.bottom
+    ? Math.max(0, Math.min(box.right, Math.max(a.x, b.x)) - Math.max(box.left, Math.min(a.x, b.x)))
+    : 0;
+}
+export function lengthInside(points: readonly Point[], box: Box): number {
+  let length = 0;
+  for (let i = 1; i < points.length; i++)
+    length += segmentLengthInside(required(points[i - 1]), required(points[i]), box);
+  return length;
+}
 export function compactTreePath(points: readonly Point[]): Point[] {
   const out: Point[] = [];
   for (const p of points) {

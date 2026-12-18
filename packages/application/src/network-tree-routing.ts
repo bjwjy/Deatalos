@@ -24,6 +24,7 @@ export interface HydraulicTreeDrawing {
   readonly project: NetworkProject;
   readonly paths: ReadonlyMap<string, readonly Point[]>;
   readonly tracks: readonly Track[];
+  readonly netByConnection?: ReadonlyMap<string, string>;
   readonly searches: number;
   readonly expanded: number;
 }
@@ -94,7 +95,9 @@ export function routeHydraulicTrees(
   geometry: TreeGeometry,
   options: {
     readonly reverse?: boolean;
-    readonly junctions: 'preserve' | 'follow';
+    readonly centralRoot?: boolean;
+    readonly compiledGraphs?: WeakMap<NetworkProject, ReturnType<typeof connectionGraph>>;
+    readonly junctions: 'preserve' | 'follow' | 'branch';
     readonly searchPolicy?: TreeSearchPolicy;
     readonly buses?: readonly { readonly connectionIds: ReadonlySet<string>; readonly y: number }[];
     readonly busPortLead?: number;
@@ -107,8 +110,9 @@ export function routeHydraulicTrees(
     return fail('同网树布线仅处理自动理想连接；物理管和手动路径由原布线流程保留。');
   if (project.design.components.length > 160 || project.design.nodes.length > 256)
     return fail('同网树布线超过资源预算。');
-  const graph = connectionGraph(project);
+  const graph = options.compiledGraphs?.get(project) ?? connectionGraph(project);
   if (!graph.ok) return graph;
+  options.compiledGraphs?.set(project, graph);
   const boxes = geometry.obstacles(project),
     types = new Map(project.design.components.map((c) => [c.id, c.typeId]));
   const terminalGeometry = { ...geometry, obstacles: () => boxes };
@@ -121,6 +125,7 @@ export function routeHydraulicTrees(
   nets.sort((a, b) => (options.reverse ? -1 : 1) * (a.ends.length - b.ends.length) || a.id.localeCompare(b.id));
   const work = geometry.clear === drawingSegmentClear ? planWorkLineReuse(nets, project, types) : undefined;
   const paths = new Map<string, readonly Point[]>(),
+    netByConnection = new Map<string, string>(),
     nodes = new Map(project.layout.nodes.map((n) => [n.nodeId, n])),
     occupied: Track[] = [];
   // Each completed net contributes fixed corner and junction obstacles to later nets.
@@ -155,6 +160,12 @@ export function routeHydraulicTrees(
         a.p.y - b.p.y ||
         JSON.stringify(a.end).localeCompare(JSON.stringify(b.end)),
     );
+    if (options.centralRoot && terminals.length > 2) {
+      // Start a multi-port net at the terminal with the least total
+      // rectilinear distance to its peers. Keep stable ties.
+      const cost = new Map(terminals.map((t) => [t, terminals.reduce((v, s) => v + distance(t.exit, s.exit), 0)]));
+      terminals.sort((a, b) => required(cost.get(a)) - required(cost.get(b)));
+    }
     const root = required(terminals[0]),
       pending = terminals.slice(1),
       tracks = segments([root.p, root.exit]).filter(({ from, to }) => !samePoint(from, to));
@@ -204,10 +215,12 @@ export function routeHydraulicTrees(
         for (const { t, lower } of candidates) {
           if (selected && lower >= selected.cost) break;
           const lead = distance(t.p, t.exit);
-          if (selected && nonnegative && lower + lead >= selected.cost) continue;
+          if (selected && nonnegative && !slot?.primary && lower + lead >= selected.cost) continue;
           searches++;
           const result = shortestTreeAttachment(t.exit, targetTracks, blocked, occupied, {
             clear: clearAttachment,
+            // The primary work line also seeds the paired line. Do not prune that side effect.
+            costLimit: selected && nonnegative && !slot?.primary ? selected.cost - lead : Infinity,
             direction: samePoint(t.p, t.exit) ? 0 : t.p.x === t.exit.x ? 2 : 1,
             ...options.searchPolicy,
           });
@@ -248,7 +261,7 @@ export function routeHydraulicTrees(
           pendingNodes.push({ end: { kind: 'node', nodeId }, p: node, exit: node });
       }
       if (!attach(pendingNodes)) return fail('保留节点的位置无法接入同网：' + net.id);
-    } else {
+    } else if (options.junctions === 'follow') {
       for (const nodeId of net.nodeIds) {
         const before = nodes.get(nodeId);
         if (!before) return fail('节点缺少布局：' + nodeId);
@@ -261,7 +274,27 @@ export function routeHydraulicTrees(
         nodes.set(nodeId, { ...before, ...p });
       }
     }
-    const tree = treeGraph(tracks, [...terminals.map((t) => t.p), ...net.nodeIds.map((id) => required(nodes.get(id)))]);
+    const anchors = terminals.map((t) => t.p);
+    if (options.junctions !== 'branch') for (const id of net.nodeIds) anchors.push(required(nodes.get(id)));
+    const tree = treeGraph(tracks, anchors);
+    // A three-port station return has one hydraulic junction. Locate it
+    // on the actual tree before deriving paths for the engineering edges.
+    if (options.junctions === 'branch' && net.nodeIds.length) {
+      const id = required(net.nodeIds[0]),
+        node = nodes.get(id);
+      const forks = [...tree.adjacency].filter(([, links]) => links.size === 3);
+      const point = forks.length === 1 ? tree.points.get(required(forks[0])[0]) : undefined;
+      if (
+        !node ||
+        net.nodeIds.length !== 1 ||
+        terminals.length !== 3 ||
+        !point ||
+        anchors.some((a) => samePoint(a, point)) ||
+        !geometry.clear(point, point, boxes)
+      )
+        return fail('未找到唯一的回油分岔点。');
+      nodes.set(id, { ...node, ...point });
+    }
     const endpointKey = (end: NetworkEndpoint): string | null => {
       const p = end.kind === 'port' ? geometry.position(project, end) : nodes.get(end.nodeId);
       return p ? pointKey(p) : null;
@@ -273,6 +306,7 @@ export function routeHydraulicTrees(
       const points = a && b ? treePath(tree, a, b) : null;
       if (!points || points.length < 2) return fail('同网路径断开或退化：' + id);
       paths.set(id, points);
+      netByConnection.set(id, net.id);
     }
     for (const [id, links] of tree.adjacency)
       for (const peer of links)
@@ -288,6 +322,7 @@ export function routeHydraulicTrees(
       },
       paths,
       tracks: occupied,
+      netByConnection,
       searches,
       expanded,
     },

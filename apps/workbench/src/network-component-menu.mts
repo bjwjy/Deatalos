@@ -39,7 +39,7 @@ export function setupNetworkComponentMenu(canvas: NetworkCanvas, hooks: MenuHook
   };
   const unavailable = (command: Command, componentId: string | null): boolean => {
     if (!canvas.editable) return true;
-    if (command === 'delete') return canvas.selections.length === 0;
+    if (command === 'delete') return canvas.connecting || canvas.selections.length === 0;
     const source = sources[command];
     return source
       ? element(source).hasAttribute('disabled')

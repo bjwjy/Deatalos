@@ -12,13 +12,19 @@ import { chooseArrangementLabelOffsets, type ArrangementLabelOffsets } from './n
 import { alignWorkLinePairs } from './network-work-line-alignment.js';
 import { hasOpenPortDetour, improvesReadability } from './network-routing-readability.js';
 import { annotationBoxes, structuredBranchLayouts } from './network-layout-assemblies.js';
+import { pumpColumn, preferPumpColumn } from './network-pump-column.js';
 import { arrangementOrientations } from './network-layout-orientation.js';
-import { planNetworkComponentPositions, planNetworkJunctionPositions } from './network-layout-placement.js';
+import {
+  compactVerticalColumn,
+  planNetworkComponentPositions,
+  planNetworkJunctionPositions,
+} from './network-layout-placement.js';
 import { portTerminal, routeHydraulicTrees, type HydraulicTreeDrawing } from './network-tree-routing.js';
 import { scoreHydraulicTree, type NetworkRoutingScore } from './network-tree-score.js';
 import { type Point, type TreeGeometry } from './network-tree-geometry.js';
 import { networkLayoutBuses } from './network-layout-buses.js';
 import { inspectDrawingPaths } from './network-route-repair.js';
+import { obscured, refineRouting } from './network-routing-quality.js';
 import { networkDrawingRoutes } from './network-routing.js';
 export interface OptimizedNetworkDrawing {
   readonly drawing: HydraulicTreeDrawing;
@@ -26,6 +32,56 @@ export interface OptimizedNetworkDrawing {
   readonly method: string;
   readonly trials: number;
   readonly labelOffsets?: ArrangementLabelOffsets;
+}
+/** Test the same local refinement for a newly arranged column and a saved one.
+ * A rejected proposal never restarts orientation search or invalidates saved paths. */
+export function refineVerticalColumn(
+  project: NetworkProject,
+  geometry: TreeGeometry,
+  paths: ReadonlyMap<string, readonly Point[]>,
+  source: NetworkProject = project,
+): { trials: number; candidate: OptimizedNetworkDrawing | null } {
+  let trials = 0;
+  function trial(placement: NetworkProject, upright: boolean) {
+    trials++;
+    const routed = routeHydraulicTrees(placement, geometry, {
+      junctions: upright ? 'branch' : 'preserve',
+      searchPolicy: { heuristicWeight: 1, crossingCost: 64, maximumExpanded: 24000, maximumGrid: 32000 },
+    });
+    if (!routed.ok) return null;
+    const metrics = scoreHydraulicTree(routed.value, geometry);
+    if (!metrics.valid) return null;
+    const before = inspectDrawingPaths(project, geometry, paths, networkBranchConnectionGroups(project), false);
+    const next = alignWorkLinePairs(
+      { drawing: routed.value, metrics, method: upright ? 'upright-pump' : 'compact-column', trials },
+      geometry,
+    );
+    if (!upright) return improvesReadability(before, next) ? next : null;
+    if (!preferPumpColumn(before, next)) return null;
+    const labels = obscured(next, source);
+    return labels.ports.count || labels.names.count ? null : next;
+  }
+  const station = pumpColumn(project, paths, source);
+  if (station) {
+    let candidate = trial(station, true);
+    if (!candidate) {
+      // Wide valve symbols can leave a whole unused strip between rows.
+      // Retry only this known four-part station, with the same acceptance limits.
+      const tighter = compactVerticalColumn(station, 'station');
+      if (tighter) candidate = trial(tighter, true);
+      else if (project.layout.nodes.length) {
+        // A correctly oriented station can still have an explicit return
+        // marker beside its actual tee. Keep the existing centres in this case.
+        const pump = project.design.components.find((c) => c.typeId === 'pump');
+        if (!project.layout.components.find((p) => p.componentId === pump?.id)?.rotation)
+          candidate = trial(project, true);
+      }
+    }
+    if (candidate) return { trials, candidate };
+  }
+  const packed = compactVerticalColumn(project);
+  const candidate = packed ? trial(packed, false) : null;
+  return { trials, candidate };
 }
 /** Upgrade a saved arrangement in place. A fresh placement search could move
  * unrelated components or branches in a drawing that the user already arranged. */
@@ -116,6 +172,7 @@ export function optimizeNetworkDrawing(
   geometry: TreeGeometry,
   kind: 'arrangement' | 'routing',
   refinePortDetours = true,
+  source?: NetworkProject,
 ): Result<OptimizedNetworkDrawing> {
   const branches = project.design.components.filter((c) => isNetworkActuatorType(c.typeId)).length;
   if (
@@ -129,11 +186,11 @@ export function optimizeNetworkDrawing(
     // Prioritize a legal shared supply/return layout. A tight drawing may need
     // shorter leads, but that should not make it give up its shared trunks.
     for (const lead of [24, 0]) {
-      const shared = optimizeCandidates(project, geometry, kind, refinePortDetours, lead);
+      const shared = optimizeCandidates(project, geometry, kind, refinePortDetours, source, lead);
       if (shared.ok) return shared;
     }
   }
-  return optimizeCandidates(project, geometry, kind, refinePortDetours);
+  return optimizeCandidates(project, geometry, kind, refinePortDetours, source);
 }
 
 function optimizeCandidates(
@@ -141,6 +198,7 @@ function optimizeCandidates(
   geometry: TreeGeometry,
   kind: 'arrangement' | 'routing',
   refinePortDetours: boolean,
+  source?: NetworkProject,
   busPortLead?: number,
 ): Result<OptimizedNetworkDrawing> {
   const layouts: { project: NetworkProject; label: string }[] = [];
@@ -163,6 +221,8 @@ function optimizeCandidates(
   layouts.push({ project, label: 'baseline' });
   let best: OptimizedNetworkDrawing | null = null,
     trials = 0;
+  // Owned by this one planning request. Reuse only the very same parsed placement.
+  const compiledGraphs = new WeakMap<NetworkProject, ReturnType<typeof connectionGraph>>();
   let preferredPolicy = { crossingCost: 64, reverse: false };
   const ordinaryParallel =
     busPortLead !== undefined ||
@@ -176,6 +236,7 @@ function optimizeCandidates(
   ) {
     trials++;
     const routed = routeHydraulicTrees(layout.project, geometry, {
+      compiledGraphs,
       junctions: kind === 'arrangement' ? 'follow' : 'preserve',
       reverse,
       searchPolicy: { heuristicWeight, crossingCost, maximumExpanded: 24000, maximumGrid: 32000 },
@@ -299,6 +360,13 @@ function optimizeCandidates(
   }
   if (refinePortDetours && kind === 'arrangement' && allIdeal && best && !best.method.endsWith(':avoid'))
     best = alignWorkLinePairs(best, geometry);
+  if (best && refinePortDetours && allIdeal && (kind === 'routing' || source)) {
+    const usesBuses = ordinaryParallel && networkLayoutBuses(best.drawing.project).length > 0;
+    return {
+      ok: true,
+      value: refineRouting({ ...best, trials }, geometry, source, project, preferredPolicy, usesBuses),
+    };
+  }
   return best
     ? { ok: true, value: { ...best, trials } }
     : {

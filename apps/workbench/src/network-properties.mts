@@ -3,6 +3,7 @@ import { bindCylinderDiameters, cylinderDiameterFields } from './network-cylinde
 import {
   bindEngineeringInputs,
   engineeringInputValue,
+  setEngineeringInputValue,
   networkNumericInitialFields,
 } from './network-engineering-inputs.mjs';
 import {
@@ -94,6 +95,14 @@ export function createNetworkProperties(hooks: PropertyHooks) {
   let refreshDrawingButtons: (() => void) | undefined;
   let drawingEditable = false;
   let motorCurveDraft: MotorDisplacementCurve | undefined;
+  let presetComponentId: string | undefined;
+  function clearPropertyForm(): void {
+    presetComponentId = undefined;
+    motorCurveDraft = undefined;
+    refreshDrawingButtons = undefined;
+    propertyFooter.replaceChildren();
+    propertyFooter.hidden = true;
+  }
   function acceptedFields(): void {
     const selected = hooks.canvas.selected;
     if (selected?.kind === 'component') hooks.fieldsAccepted(hooks.editor().documentSessionId, selected.id);
@@ -219,7 +228,7 @@ export function createNetworkProperties(hooks: PropertyHooks) {
     }
     const selection = hooks.canvas.selected ? `${hooks.canvas.selected.kind}:${hooks.canvas.selected.id}` : '';
     if (drawingEditable !== hooks.canvas.editable) refreshDrawingButtons?.();
-    const { component, initial, drawingScale, teachingReference } = update.current;
+    const { component, drawingScale } = update.current;
     const rebuild =
       !propertyDocument ||
       propertySelection !== selection ||
@@ -235,10 +244,7 @@ export function createNetworkProperties(hooks: PropertyHooks) {
       }
       return;
     }
-    motorCurveDraft = undefined;
-    refreshDrawingButtons = undefined;
-    propertyFooter.replaceChildren();
-    propertyFooter.hidden = true;
+    clearPropertyForm();
     if (hooks.canvas.selected?.kind === 'connection') {
       connectionFields(hooks.canvas.selected.id);
       return;
@@ -248,6 +254,16 @@ export function createNetworkProperties(hooks: PropertyHooks) {
         '<strong>元件属性</strong><p class="muted">选择一个元件后查看已注册参数和设计初态。</p>';
       return;
     }
+    componentFields(component, update.current);
+  }
+  function componentFields(
+    component: NetworkComponent,
+    {
+      initial,
+      drawingScale,
+      teachingReference,
+    }: Pick<ParameterRefresh['current'], 'initial' | 'drawingScale' | 'teachingReference'>,
+  ): void {
     const def = networkDefinition(component.definition.id, component.definition.version)!;
     const editing = componentEditingPolicy(component.typeId);
     const motorRange = def.id === 'teaching:variable-motor' ? networkDisplacementRange(component) : null;
@@ -360,7 +376,7 @@ export function createNetworkProperties(hooks: PropertyHooks) {
           )
           .join(
             '',
-          )}</fieldset><p class="muted">开启条件取 P 与 S 的压差，泄放从 P 流向 S。新建泵默认开启压差为 16 MPa，可在这里修改。旧泵勾选后点应用，即可升级为带内置溢流的模型。</p><button id="previewPumpRelief" type="button">预览内置溢流</button><button id="cancelPumpRelief" type="button">取消未应用修改</button><p id="pumpReliefPreview" role="status"></p></fieldset>`
+          )}</fieldset><p class="muted">开启条件取 P 与 S 的压差，泄放从 P 流向 S。新建泵默认开启压差为 16 MPa，可在这里修改。旧泵勾选后点应用，即可升级为带内置溢流的模型。</p><button id="previewPumpRelief" type="button">预览内置溢流</button><button id="cancelPumpRelief" type="button">取消溢流修改</button><p id="pumpReliefPreview" role="status"></p></fieldset>`
       : '';
     const preset = networkTeachingPreset(component, hooks.editor().document.design.fluid.densityKgPerM3);
     const reference = hooks.editor().document.design.pressureReference;
@@ -523,29 +539,49 @@ export function createNetworkProperties(hooks: PropertyHooks) {
             : '预览：内置溢流关闭，尚未应用。';
       });
       $('cancelPumpRelief').addEventListener('click', () => {
-        propertyDocument = null;
-        hooks.render();
+        const saved = hooks.editor().document.design.components.find((part) => part.id === component.id);
+        const original =
+          saved?.parameters.relief ??
+          (reliefDefinition && networkDefaultParameters(reliefDefinition.id, reliefDefinition.version)?.relief);
+        if (!original) return;
+        enabled.checked = original.enabled === 1;
+        for (const field of fields.querySelectorAll<HTMLInputElement>('input[data-relief]')) {
+          const value = original[field.dataset.relief!];
+          if (value !== undefined) setEngineeringInputValue(field, value);
+        }
+        syncRelief();
+        $('pumpReliefPreview').textContent = '';
+        applyError.remove();
       });
     }
     if (preset)
       $('applyTeachingPreset').addEventListener('click', () => {
-        const before = hooks.editor().document;
         const candidate = applyNetworkTeachingPreset(hooks.editor().document, component.id);
         if (!candidate.ok) {
           hooks.feedback.show(candidate.diagnostics);
           return;
         }
-        if (hooks.mutate({ ...candidate.value, updatedAt: new Date().toISOString() })) {
-          // A no-op transaction keeps the document identity; explicit defaults must still replace input buffers.
-          propertyDocument = null;
-          hooks.render();
-          acceptedFields();
-          hooks.toast(
-            hooks.editor().document === before
-              ? '当前教学默认值已显示；工程参数未改变。'
-              : '当前教学默认值已应用，可撤销；需重新初始化。',
-          );
-        }
+        const { components, initialConditions } = candidate.value.design;
+        const replacement = components.find((part) => part.id === component.id);
+        if (!replacement) return;
+        // A preset may expose a newer model's fields. Keep the model change inside this dialog until Apply.
+        const name = root.querySelector<HTMLInputElement>('[data-label]')?.value;
+        const scale = root.querySelector<HTMLInputElement>('[data-drawing-scale]')?.value;
+        clearPropertyForm();
+        presetComponentId = component.id;
+        componentFields(replacement, {
+          initial: initialConditions.find((entry) => entry.componentId === component.id),
+          drawingScale,
+          teachingReference,
+        });
+        const nextLabel = root.querySelector<HTMLInputElement>('[data-label]');
+        if (nextLabel && name !== undefined) nextLabel.value = name;
+        const nextScale = root.querySelector<HTMLInputElement>('[data-drawing-scale]');
+        if (nextScale && scale !== undefined) nextScale.value = scale;
+        refreshDrawingButtons?.();
+        hooks.render();
+        $('applyTeachingPreset').focus();
+        hooks.toast('默认值已填入，点击“应用”后生效。');
       });
     const actions = $('properties').querySelector('.white-property-actions');
     if (actions) {
@@ -729,8 +765,17 @@ export function createNetworkProperties(hooks: PropertyHooks) {
   }
   function propertyCandidate(root: HTMLElement = $('properties'), includeDrawing = false): NetworkProject | undefined {
     if (hooks.canvas.selected?.kind !== 'component') return;
-    const id = hooks.canvas.selected.id,
-      project = hooks.editor().document;
+    const id = hooks.canvas.selected.id;
+    let project = hooks.editor().document;
+    // Rebase on the live document so separately committed locks and drawing changes are retained.
+    if (root === $('properties') && presetComponentId === id) {
+      const preset = applyNetworkTeachingPreset(project, id);
+      if (!preset.ok) {
+        hooks.feedback.show(preset.diagnostics);
+        return;
+      }
+      project = preset.value;
+    }
     const componentIndex = project.design.components.findIndex((v) => v.id === id);
     const c = project.design.components[componentIndex];
     if (!c) return;
@@ -755,7 +800,7 @@ export function createNetworkProperties(hooks: PropertyHooks) {
     const upgradeIntensifier = root.querySelector<HTMLInputElement>('[data-upgrade-intensifier]')?.checked;
     const upgradeFlowStorage = root.querySelector<HTMLInputElement>('[data-upgrade-flow-storage]')?.checked;
     const useExternal = motorMode === 'pressure' || motorMode === 'voltage';
-    const components = hooks.editor().document.design.components.map((v) => {
+    const components = project.design.components.map((v) => {
       if (v.id !== id) return v;
       const original = upgradeRotary
         ? enableRotaryWorkProtection(v)
@@ -833,7 +878,7 @@ export function createNetworkProperties(hooks: PropertyHooks) {
     const metadataOnly = networkParameterRulesOnlyEdit(hooks.editor().document, candidate);
     const changed = hooks.mutate(candidate, !metadataOnly);
     if (changed) hooks.toast(metadataOnly ? '参数未改变；有效结果保持。' : '参数已应用；需重新初始化后运行。');
-    if (changed) acceptedFields();
+    if (changed && root === $('properties')) acceptedFields();
     return changed;
   }
   return {
@@ -842,9 +887,11 @@ export function createNetworkProperties(hooks: PropertyHooks) {
     lockField: persistLock,
     cancelPipeEdit,
     closeDialog() {
+      presetComponentId = undefined;
       motorCurveDraft = undefined;
       propertyDocument = null;
       if (hooks.canvas.pendingPipe) cancelPipeEdit();
+      else if (hooks.canvas.selected?.kind === 'component') hooks.render();
     },
     invalidate() {
       propertyDocument = null;

@@ -30,7 +30,7 @@ export const statusPanelDefinitions: readonly PanelDefinition[] = Object.freeze(
   { id: 'properties', label: '元件快捷参数', nodeId: 'shortcutParameters' },
   { id: 'results', label: '运行数据', nodeId: 'shortcutResults' },
   { id: 'controls', label: '手动控制', nodeId: 'instanceControls' },
-  { id: 'sizing', label: '基础计算', nodeId: 'shortcutSizing' },
+  { id: 'sizing', label: '工况计算', nodeId: 'shortcutSizing' },
   { id: 'ai', label: 'AI候选', nodeId: 'shortcutAI' },
   { id: 'diagnostics', label: '诊断', nodeId: 'shortcutDiagnostics' },
 ]);

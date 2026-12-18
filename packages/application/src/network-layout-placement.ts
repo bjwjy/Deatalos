@@ -4,6 +4,7 @@ import {
   networkComponentBounds,
   networkComponentPresentationBounds,
   networkPortAnchor,
+  networkTextLayout,
   type NetworkProject,
   type NetworkDrawingBounds,
   type Result,
@@ -60,6 +61,58 @@ function frames(project: NetworkProject, policy: 'legacy' | 'compact'): Result<R
     });
   }
   return { ok: true, value: result };
+}
+
+/** A single column can look much taller than its collision envelope suggests:
+ * the valve reserves its full travel, which is not all visible at once.
+ * Only remove empty horizontal strips between complete padded rows. */
+export function compactVerticalColumn(
+  project: NetworkProject,
+  mode: 'fixed' | 'follow' | 'station' = 'fixed',
+): NetworkProject | null {
+  if (
+    (project.design.nodes.length && mode === 'fixed') ||
+    project.design.components.filter((c) => isNetworkActuatorType(c.typeId)).length !== 1 ||
+    !project.design.connections.every((edge) => edge.kind === 'ideal')
+  )
+    return null;
+  const measured = frames(project, 'compact');
+  if (!measured.ok) return null;
+  const rows: Frame[] = [];
+  for (const p of project.layout.components) {
+    const frame = measured.value.get(p.componentId);
+    if (!frame) return null;
+    rows.push({ id: p.componentId, ...translated(frame, p) });
+  }
+  const width = Math.max(...rows.map((b) => b.right)) - Math.min(...rows.map((b) => b.left));
+  const top = Math.min(...rows.map((b) => b.top));
+  const height = Math.max(...rows.map((b) => b.bottom)) - top;
+  // Side-by-side branches and stations wider than the column need their original routing space.
+  if (height <= width || (mode !== 'station' && width > Math.max(...rows.map((b) => b.right - b.left)) + 1e-6))
+    return null;
+  const rises = new Map<string, number>();
+  const notes = (project.layout.texts ?? []).map((t) => ({
+    left: t.x,
+    right: t.x + t.width,
+    top: t.y,
+    bottom: t.y + networkTextLayout(t).height,
+  }));
+  let floor = top;
+  let rise = 0;
+  for (const row of rows.sort((a, b) => a.top - b.top)) {
+    // Both frames already include 8 units of padding, plus the name and port labels.
+    const spare = row.top - floor - 4;
+    if (spare > 1e-6) rise += spare;
+    if (rise && notes.some((note) => overlaps(translated(row, { x: 0, y: -rise }), note))) return null;
+    rises.set(row.id, rise);
+    floor = Math.max(floor, row.bottom);
+  }
+  if (!rise) return null;
+  const components = project.layout.components.map((p) => ({
+    ...p,
+    y: Number((p.y - (rises.get(p.componentId) ?? 0)).toFixed(6)),
+  }));
+  return { ...project, layout: { ...project.layout, components } };
 }
 
 /** Shared junctions follow connected port positions only when explicitly requested for a whole drawing.

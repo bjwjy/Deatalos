@@ -31,7 +31,12 @@ export function createNetworkEditing(hooks: EditingHooks) {
   function render(): void {
     const selection = hooks.canvas.selections;
     for (const id of ['copySelected', 'cutSelected'])
-      element(id).toggleAttribute('disabled', !available() || !selection.some((s) => s.kind !== 'connection'));
+      element(id).toggleAttribute(
+        'disabled',
+        !available() ||
+          (id === 'cutSelected' && hooks.canvas.connecting) ||
+          !selection.some((s) => s.kind !== 'connection'),
+      );
     element('pasteSelected').toggleAttribute('disabled', !available());
     element('rotateSelected').toggleAttribute(
       'disabled',
@@ -39,7 +44,7 @@ export function createNetworkEditing(hooks: EditingHooks) {
     );
   }
   async function copy(cut: boolean): Promise<void> {
-    if (!available()) return;
+    if (!available() || (cut && hooks.canvas.connecting)) return;
     const owner = hooks.editor(),
       revision = owner.revision,
       stamp = selectionStamp(),
@@ -68,6 +73,7 @@ export function createNetworkEditing(hooks: EditingHooks) {
           owner.revision !== revision ||
           selectionStamp() !== stamp ||
           hooks.fileBusy() ||
+          hooks.canvas.connecting ||
           !hooks.canvas.editable
         ) {
           hooks.toast('已复制，但工程或选择已改变，未剪切任何对象。');

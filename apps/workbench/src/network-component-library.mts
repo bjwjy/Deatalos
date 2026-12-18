@@ -5,11 +5,15 @@ import {
   type NetworkDefinition,
 } from '@hyd/domain';
 import { element, escapeHtml } from './network-dom.mjs';
-import { libraryExplanation, libraryPictogram } from './network-library-symbols.mjs';
+import {
+  libraryExplanation,
+  libraryPictogram,
+  libraryComponentPictogram,
+  lockPairPictogram,
+} from './network-library-symbols.mjs';
 import { networkDefinition } from '@hyd/domain';
 import type { NetworkValvePreset } from '@hyd/application';
 import type { ValveLibrary } from './network-valve-library.mjs';
-import { networkSymbol } from './network-symbols.mjs';
 import { pressureGaugePictogram } from './network-controller-symbols.mjs';
 
 export type LibraryMode = 'array' | 'scroll';
@@ -88,7 +92,6 @@ export function componentLibraryEntries(
       favorite: false,
     }));
   const pilotPreview = libraryComponentPreview('teaching:pilot-check-internal', definitions, [], 870);
-  const pilotGlyph = pilotPreview ? networkSymbol(pilotPreview, [], [], { labels: false, details: false }) : '';
   return [
     ...system,
     {
@@ -107,12 +110,7 @@ export function componentLibraryEntries(
             typeId: 'pilot-check',
             favorite: false,
             explanation: '点击放置两只液控单向阀及可见交叉先导线；四个主通路口需实际接线，不是平衡阀',
-            pictogram:
-              '<svg viewBox="-150 -60 300 120" aria-hidden="true"><g transform="translate(-65,0)">' +
-              pilotGlyph +
-              '</g><g transform="translate(65,0)">' +
-              pilotGlyph +
-              '</g></svg>',
+            pictogram: lockPairPictogram(pilotPreview),
           },
         ]
       : []),
@@ -125,10 +123,7 @@ export function componentLibraryEntries(
         typeId: 'valve',
         explanation: '收藏的常用阀配置',
         favorite: true,
-        pictogram:
-          '<svg viewBox="-250 -100 500 200" aria-hidden="true" focusable="false">' +
-          networkSymbol(entry.component, [], [], { labels: false, details: false }) +
-          '</svg>',
+        pictogram: libraryComponentPictogram(entry.component),
       };
     }),
   ];

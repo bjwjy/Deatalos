@@ -1,16 +1,11 @@
 import {
-  isPressureControlType,
-  isLoadControlType,
-  isTeachingActuatorType,
-  directionalValveSpec,
-  networkDefaultParameters,
+  networkInitialFor,
+  networkComponentPresentationBounds,
+  networkCreationParameters,
+  type NetworkComponent,
   type NetworkDefinition,
 } from '@hyd/domain';
 import { networkSymbol } from './network-symbols.mjs';
-
-import { approvedLibrarySymbol } from './network-library-approved.mjs';
-
-const secondBatchSymbols = new Set(['two-pressure-valve', 'pilot-check-close', 'pressure-reducing-relieving']);
 
 const explanations = new Map<string, string>([
   ['pump', '按排量和转速向回路供油'],
@@ -61,71 +56,50 @@ export function libraryExplanation(definition: NetworkDefinition): string {
   return explanation;
 }
 
-/** Both selection views use the exact user-approved R1 geometry. Canvas/export stay independent. */
+/** Use the same initial valve position for a library preview and a newly placed valve. */
+export function librarySymbol(component: NetworkComponent, scale = 1, mirrored = false) {
+  const initial = component.typeId === 'valve' ? networkInitialFor(component) : null;
+  const valve = initial?.ok && initial.value?.kind === 'valve' ? initial.value : null;
+  return networkSymbol(
+    component,
+    [],
+    valve ? [{ kind: 'position', componentId: component.id, positionId: valve.positionId }] : [],
+    { labels: false, details: false },
+    0,
+    scale,
+    mirrored,
+  );
+}
+
+/** Port lettering is upright outside the symbol body. Include it in both selection views. */
+export function libraryComponentPictogram(component: NetworkComponent): string {
+  const bounds = networkComponentPresentationBounds(component, { componentId: component.id, x: 0, y: 0, scale: 1 });
+  if (!bounds) throw new Error('Registered library drawing bounds missing');
+  const pad = 8;
+  const viewBox = [
+    bounds.left - pad,
+    bounds.top - pad,
+    bounds.right - bounds.left + 2 * pad,
+    bounds.bottom - bounds.top + 2 * pad,
+  ].join(' ');
+  return '<svg viewBox="' + viewBox + '" aria-hidden="true" focusable="false">' + librarySymbol(component) + '</svg>';
+}
 export function libraryPictogram(definition: NetworkDefinition): string {
-  const passiveSymbol = [
-    'return-filter',
-    'differential-pressure-gauge',
-    'flow-divider-combiner',
-    'three-way-flow-control',
-    'shock-makeup-valve',
-    'pressure-intensifier',
-    'adjustable-pressure-switch',
-    'pilot-unloading-valve',
-    'synchronizing-flow-divider',
-  ].includes(definition.typeId);
-  const variableDisplacement = definition.control === 'displacement';
-  if (
-    directionalValveSpec(definition.id) ||
-    isPressureControlType(definition.typeId) ||
-    isLoadControlType(definition.typeId) ||
-    definition.typeId === 'accumulator' ||
-    definition.typeId === 'flow-meter' ||
-    passiveSymbol ||
-    variableDisplacement ||
-    definition.typeId === 'manual-shutoff' ||
-    definition.typeId === 'shuttle-valve' ||
-    secondBatchSymbols.has(definition.typeId) ||
-    isTeachingActuatorType(definition.typeId) ||
-    definition.role === 'controller'
-  ) {
-    const parameters = networkDefaultParameters(definition.id, definition.version);
-    if (!parameters) throw new Error('Directional library defaults missing');
-    const bounds = definition.drawingBounds;
-    const viewBox =
-      isPressureControlType(definition.typeId) ||
-      isLoadControlType(definition.typeId) ||
-      definition.typeId === 'accumulator' ||
-      definition.typeId === 'flow-meter' ||
-      passiveSymbol ||
-      variableDisplacement ||
-      definition.typeId === 'manual-shutoff' ||
-      definition.typeId === 'shuttle-valve' ||
-      secondBatchSymbols.has(definition.typeId) ||
-      isTeachingActuatorType(definition.typeId) ||
-      definition.role === 'controller'
-        ? [bounds.left - 6, bounds.top - 6, bounds.right - bounds.left + 12, bounds.bottom - bounds.top + 12].join(' ')
-        : '-250 -100 500 200';
-    return (
-      '<svg viewBox="' +
-      viewBox +
-      '" aria-hidden="true" focusable="false">' +
-      networkSymbol(
-        {
-          id: 'library-directional',
-          typeId: definition.typeId,
-          definition: { id: definition.id, version: definition.version },
-          model: definition.model,
-          label: '',
-          parameters,
-        },
-        [],
-        [],
-        { labels: false, details: false },
-      ) +
-      '</svg>'
-    );
-  }
-  if (definition.id === 'teaching:pump' && definition.version === 3) return approvedLibrarySymbol(definition.id, 2);
-  return approvedLibrarySymbol(definition.id, definition.version);
+  return libraryComponentPictogram({
+    id: 'library-directional',
+    typeId: definition.typeId,
+    definition: { id: definition.id, version: definition.version },
+    model: definition.model,
+    label: '',
+    parameters: networkCreationParameters(definition),
+  });
+}
+export function lockPairPictogram(pilot: NetworkComponent): string {
+  return (
+    '<svg viewBox="-124 -83 248 166" aria-hidden="true" focusable="false"><g data-definition="assembly:pilot-lock-pair"><g transform="translate(-92 0)">' +
+    librarySymbol(pilot, 1, true) +
+    '</g><g transform="translate(92 0)">' +
+    librarySymbol(pilot) +
+    '</g></g></svg>'
+  );
 }

@@ -25,8 +25,10 @@ import {
   type NetworkToolEditPlan,
 } from './network-tool-commands.js';
 import { networkToolCatalogDefinition, networkToolSelectionNotes } from './network-tool-selection.js';
+import { shootingProtocol } from './network-tool-shoot.js';
 import {
   toolFailure,
+  networkShootMethods,
   networkToolCollections,
   networkToolRequestSchema,
   type NetworkToolBase,
@@ -164,6 +166,7 @@ export class NetworkTools {
     return immutable({
       protocol: 'HydraulicTools',
       requestSchema: networkToolRequestSchema,
+      shootingProtocol,
       version: 1,
       transport: 'hydraulic MCP stdio; live operations require an explicitly enabled workbench connection',
       permissions: ['read', 'propose'],
@@ -195,6 +198,8 @@ export class NetworkTools {
         'Only an explicit workbench acceptance can apply/undo/redo. Remote apply always returns CONFIRMATION_REQUIRED.',
       methods: [
         'view_read',
+        'screenshot',
+        ...networkShootMethods,
         'view_navigate',
         'diagnose',
         'diagnostic_locate',

@@ -29,7 +29,7 @@ export function setupNetworkShell(): void {
     ['properties', '元件属性与设计初态'],
     ['resultData', '元件数据与运行状态'],
     ['layoutTools', '自动整理'],
-    ['externalTools', 'AI 接入与候选'],
+    ['externalTools', 'AI 回路与候选'],
     ['diagnostics', '诊断信息'],
   ]) {
     if (!id || !title) throw new Error('Menu panel definition missing');

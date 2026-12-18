@@ -116,7 +116,8 @@ export async function checkSourceQuality(directory = process.cwd()) {
           continue;
         }
         if (specifier.startsWith('@hyd/')) {
-          if (!dependencies[role].some((name) => specifier === '@hyd/' + name))
+          const publicPackage = specifier === '@hyd/application/network-layout' ? '@hyd/application' : specifier;
+          if (!dependencies[role].some((name) => publicPackage === '@hyd/' + name))
             report(file, node, 'dependency', specifier);
         } else if (specifier.startsWith('.')) {
           // Bounded legacy renderer composition: generated public imports/examples.

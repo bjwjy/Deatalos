@@ -54,6 +54,7 @@ contextBridge.exposeInMainWorld(
       associatedId === undefined
         ? ipcRenderer.invoke('network:request', request)
         : ipcRenderer.invoke('network:request', request, associatedId),
+    leaveDecision: (reason: unknown): Promise<unknown> => ipcRenderer.invoke('network:leave-decision', reason),
     hasStartupProject: async (): Promise<boolean> => (await ipcRenderer.invoke('network:startup-project')) === true,
     onCloseRequested: (callback: () => void): (() => void) => {
       const listener = () => callback();
@@ -70,6 +71,12 @@ contextBridge.exposeInMainWorld(
     stop: (): Promise<unknown> => ipcRenderer.invoke('network-tools:stop'),
     lifecycle: (input: unknown): Promise<boolean> => ipcRenderer.invoke('network-tools:lifecycle', input),
     reply: (input: unknown): Promise<boolean> => ipcRenderer.invoke('network-tools:reply', input),
+    recordEvent: (input: unknown): void => ipcRenderer.send('network-tools:record-event', input),
+    onRecording: (callback: (input: unknown) => void) => {
+      const listener = (_event: unknown, input: unknown) => callback(input);
+      ipcRenderer.on('network-tools:recording', listener);
+      return () => ipcRenderer.removeListener('network-tools:recording', listener);
+    },
     onRequest: (callback: (input: unknown) => void): (() => void) => {
       const listener = (_event: Electron.IpcRendererEvent, input: unknown) => callback(input);
       ipcRenderer.on('network-tools:request', listener);

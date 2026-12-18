@@ -2330,7 +2330,7 @@ html.dialog-dragging {
   stroke-width: 2.5;
   vector-effect: non-scaling-stroke;
 }
-/* Component context menu: quiet white surface, explicit command groups, aligned shortcut column. */
+/* Use the active menu surface for both enabled and unavailable commands. */
 #componentContextMenu {
   position: fixed;
   width: 232px;
@@ -2339,9 +2339,9 @@ html.dialog-dragging {
   max-height: calc(100vh - 16px);
   overflow: auto;
   padding: 4px;
-  border: 1px solid #e1e4e8;
+  border: 1px solid var(--theme-border, var(--line, #e1e4e8));
   border-radius: 9px;
-  background: var(--surface, #fff);
+  background: var(--theme-header, var(--surface, #fff));
   color: var(--ink, #25272b);
   box-shadow:
     0 2px 6px #25272b08,
@@ -2352,7 +2352,7 @@ html.dialog-dragging {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: #777d86;
+  color: var(--secondary, #565a61);
   font-size: 11px;
   font-weight: 400;
 }
@@ -2375,14 +2375,22 @@ html.dialog-dragging {
 }
 #componentContextMenu button:hover:not(:disabled),
 #componentContextMenu button:focus-visible {
-  background: #f0f2f4;
+  background: var(--theme-hover, #f0f2f4);
+}
+#componentContextMenu button:focus-visible {
+  outline: 2px solid var(--accent, #343840);
+  outline-offset: -2px;
 }
 #componentContextMenu button:disabled {
-  opacity: 0.36;
+  opacity: 1;
+  color: var(--theme-muted, #767c84);
+}
+#componentContextMenu button:disabled :is(.component-context-icon, .component-context-hint) {
+  color: inherit;
 }
 #componentContextMenu .component-context-icon {
   display: inline-flex;
-  color: #656c75;
+  color: var(--secondary, #565a61);
 }
 #componentContextMenu .component-context-icon .icon {
   width: 15px;
@@ -2394,7 +2402,7 @@ html.dialog-dragging {
 }
 #componentContextMenu .component-context-hint {
   margin-left: 6px;
-  color: #8a9099;
+  color: inherit;
   font:
     11px 'Segoe UI',
     'Microsoft YaHei UI',
@@ -2404,5 +2412,5 @@ html.dialog-dragging {
 #componentContextMenu .component-context-separator {
   height: 1px;
   margin: 4px 5px;
-  background: #eceef1;
+  background: var(--theme-border, var(--line, #eceef1));
 }

@@ -3,7 +3,7 @@ import { element } from './network-dom.mjs';
 import type { NetworkCanvas } from './network-canvas-controller.mjs';
 import type { NetworkDraftSession } from '@hyd/application';
 import { networkComponentPresentationBounds, type NetworkComponent } from '@hyd/domain';
-import { networkSymbol } from './network-symbols.mjs';
+import { librarySymbol } from './network-library-symbols.mjs';
 import { pressureGaugePictogram } from './network-controller-symbols.mjs';
 interface LibraryDragHooks {
   editor(): NetworkDraftSession;
@@ -89,7 +89,7 @@ export function setupNetworkLibraryDrag(hooks: LibraryDragHooks): void {
       }
       const scale = Math.hypot(matrix.a, matrix.b);
       ghost.innerHTML = component
-        ? `<svg viewBox="${bounds.left} ${bounds.top} ${bounds.right - bounds.left} ${bounds.bottom - bounds.top}" aria-hidden="true">${networkSymbol(component, [], [], { labels: false, details: false }, 0, networkDrawingScale(component))}</svg>`
+        ? `<svg viewBox="${bounds.left} ${bounds.top} ${bounds.right - bounds.left} ${bounds.bottom - bounds.top}" aria-hidden="true">${librarySymbol(component, networkDrawingScale(component))}</svg>`
         : pressureGaugePictogram();
       ghost.style.width = `${(bounds.right - bounds.left) * scale}px`;
       ghost.style.height = `${(bounds.bottom - bounds.top) * scale}px`;

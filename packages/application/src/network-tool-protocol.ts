@@ -1,4 +1,10 @@
 import { networkToolCommandLimit } from './network-tool-commands.js';
+import {
+  readShootOperation,
+  shootSchemas,
+  type NetworkShootOperation,
+  type NetworkShootRequest,
+} from './network-tool-shoot.js';
 import { readCylinderCondition, type CylinderCondition } from './network-cylinder-query.js';
 import { parseCurveRequest, type CurveRequest } from './network-curve-plan.js';
 import {
@@ -477,6 +483,13 @@ export type NetworkToolFileAction =
       readonly format: 'docx' | 'pdf';
       readonly destination: 'project' | 'external';
     };
+const shootInputs = shootSchemas(schemaBase, schemaId);
+const isShootMethod = (value: unknown): value is NetworkShootOperation['method'] =>
+  typeof value === 'string' && Object.hasOwn(shootInputs, value);
+export const networkShootMethods = Object.freeze(Object.keys(shootInputs));
+export function isShootRequest(request: NetworkToolRequest): request is NetworkShootRequest {
+  return isShootMethod(request.method);
+}
 export const networkToolRequestSchema = {
   $schema: 'https://json-schema.org/draft/2020-12/schema',
   title: 'HydraulicTools/1 request',
@@ -485,7 +498,8 @@ export const networkToolRequestSchema = {
   oneOf: [
     ...['capabilities', 'capture'].map((method) => schemaEnvelope(method, schemaObject({}))),
     schemaEnvelope('recovery_list', schemaObject({})),
-    ...['view_read', 'settings_read'].map((method) => schemaEnvelope(method, schemaObject({}))),
+    ...['view_read', 'screenshot', 'settings_read'].map((method) => schemaEnvelope(method, schemaObject({}))),
+    ...Object.entries(shootInputs).map(([method, params]) => schemaEnvelope(method, params)),
     schemaEnvelope('diagnose', schemaObject({ base: schemaBase })),
     schemaEnvelope(
       'diagnostic_locate',
@@ -690,7 +704,8 @@ export type NetworkToolRequest = {
   readonly version: 1;
   readonly requestId: string;
 } & (
-  | { readonly method: 'view_read' | 'settings_read'; readonly params: Record<string, never> }
+  | NetworkShootOperation
+  | { readonly method: 'view_read' | 'screenshot' | 'settings_read'; readonly params: Record<string, never> }
   | { readonly method: 'diagnose'; readonly params: { readonly base: NetworkToolBase } }
   | {
       readonly method: 'diagnostic_locate';
@@ -819,12 +834,15 @@ export function parseNetworkToolRequest(input: unknown): Result<NetworkToolReque
     version: 1 as const,
     requestId: r.id(o.requestId, '/requestId'),
   };
+  if (isShootMethod(o.method))
+    return r.finish({ ...header, ...readShootOperation(r, o.method, o.params, readToolBase) });
   if (
     o.method === 'capabilities' ||
     o.method === 'capture' ||
     o.method === 'recovery_list' ||
     o.method === 'curve_history' ||
     o.method === 'view_read' ||
+    o.method === 'screenshot' ||
     o.method === 'settings_read'
   ) {
     r.object(o.params, '/params', []);

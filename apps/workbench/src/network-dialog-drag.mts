@@ -10,11 +10,12 @@ export function setupNetworkDialogDragging(): void {
     top: number;
   } | null = null;
   function place(dialog: HTMLDialogElement, left: number, top: number): void {
-    const box = dialog.getBoundingClientRect();
+    // The opening animation scales the painted box. Clamp against the final layout size.
+    const bottomLimit = innerHeight - dialog.offsetHeight - 8;
     dialog.style.margin = '0';
     dialog.style.inset = 'auto';
-    dialog.style.left = Math.max(8, Math.min(left, innerWidth - box.width - 8)) + 'px';
-    dialog.style.top = Math.max(8, Math.min(top, innerHeight - box.height - 8)) + 'px';
+    dialog.style.left = Math.max(8, Math.min(left, innerWidth - dialog.offsetWidth - 8)) + 'px';
+    dialog.style.top = `max(var(--dialog-titlebar, 0px) + 8px, ${Math.min(top, bottomLimit)}px)`;
     dialog.dataset.dragPositioned = 'true';
   }
   function stop(): void {

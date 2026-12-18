@@ -1,0 +1,44 @@
+[
+  {
+    "kind": "move",
+    "target": {
+      "kind": "fit"
+    },
+    "durationMs": 0
+  },
+  {
+    "kind": "wait",
+    "durationMs": 1000
+  },
+  {
+    "kind": "move",
+    "target": {
+      "kind": "component",
+      "componentId": "pump"
+    },
+    "durationMs": 1200,
+    "anchor": {
+      "x": 0.38,
+      "y": 0.5
+    }
+  },
+  {
+    "kind": "mark",
+    "label": "泵到位"
+  },
+  {
+    "kind": "wait",
+    "durationMs": 1500
+  },
+  {
+    "kind": "move",
+    "target": {
+      "kind": "fit"
+    },
+    "durationMs": 1500
+  },
+  {
+    "kind": "wait",
+    "durationMs": 600
+  }
+]

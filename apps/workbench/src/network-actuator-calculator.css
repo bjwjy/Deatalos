@@ -1,0 +1,316 @@
+#shortcutSizing.duty-card,
+#detailedActuator {
+  --study-caption: #595f68;
+  --study-line: var(--dialog-line, #d4dddc);
+  --study-surface: var(--dialog-soft, #f1f5f4);
+  --study-ink: var(--dialog-ink, #243337);
+  color: var(--study-ink);
+}
+[data-palette='coral'] :is(#shortcutSizing.duty-card, #detailedActuator) {
+  --study-caption: #c6cdd2;
+}
+#shortcutSizing.duty-card {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  font-size: 12px;
+  --study-height: 30px;
+}
+#actuatorInputs,
+#estimateAdvancedFields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px 14px;
+  align-items: end;
+}
+#shortcutSizing #actuatorInputs {
+  gap: 8px 10px;
+}
+#estimateBasicFields {
+  display: contents;
+}
+#actuatorInputs .duty-picker,
+#statusPanels #shortcutSizing .duty-picker {
+  display: grid;
+  grid-column: 1/-1;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+  margin: 0;
+  padding: 0;
+}
+#shortcutSizing :is(button, input, select):focus-visible {
+  outline: 2px solid var(--study-ink);
+  outline-offset: -2px;
+}
+#estimateSymbol {
+  display: grid;
+  place-items: center;
+  height: 46px;
+  border: 1px solid var(--study-line);
+  border-radius: 8px;
+  background: var(--study-surface);
+}
+[data-palette='coral'] #quickInputHome #estimateSymbol :is([stroke='#354b62'], [stroke='#192d3d']) {
+  stroke: var(--study-caption);
+}
+[data-palette='coral'] #quickInputHome #estimateSymbol :is([fill='#354b62'], [fill='#192d3d']) {
+  fill: var(--study-caption);
+}
+#estimateSymbol svg {
+  width: 46px;
+  height: 40px;
+  display: block;
+}
+#estimateActionGroup:not([hidden]),
+#actuatorInputs .duty-picker > span:last-child,
+#statusPanels #shortcutSizing .duty-inputs label,
+#detailedActuator .study-input .duty-inputs label {
+  display: grid;
+  gap: 4px;
+  justify-items: stretch;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+#actuatorInputs .duty-picker > span:last-child,
+#estimateActionLabel,
+#detailedActuator .study-input .duty-inputs label > span,
+#shortcutSizing .duty-inputs label > span {
+  color: var(--study-caption);
+  font-size: 12px;
+  line-height: 1.35;
+}
+#shortcutSizing :is(#estimateActionLabel, .duty-inputs label > span) {
+  font-size: 11px;
+}
+#actuatorInputs .duty-picker select,
+#estimateAction,
+.duty-inputs input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  height: var(--study-height);
+  min-height: var(--study-height);
+  margin: 0;
+  padding: 4px 9px;
+  font: inherit;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid var(--study-line);
+  border-radius: 6px;
+  color: var(--study-ink);
+  background: var(--dialog-field, #fff);
+}
+#actuatorInputs .duty-picker select {
+  font-weight: 600;
+  height: 34px;
+}
+#estimateActionGroup #estimateAction {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+  color: var(--theme-field-ink, var(--study-ink));
+  background: var(--study-surface);
+  border-color: color-mix(in srgb, var(--study-ink) 14%, var(--study-line));
+}
+#detailedActuator #estimateAction:hover {
+  box-shadow: none;
+}
+#estimateAction::after {
+  content: '⇄';
+  font-size: 16px;
+  color: var(--study-caption);
+}
+#estimateActionGroup #estimateAction:hover {
+  background: var(--theme-hover, var(--dialog-line));
+  border-color: var(--study-caption);
+}
+.duty-inputs input[aria-invalid='true'] {
+  border-color: #b34432;
+}
+#estimateResults {
+  display: grid;
+  background: var(--study-surface);
+  border-radius: 8px;
+  padding: 4px 10px;
+}
+#estimateResults div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 42px;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 0;
+}
+#estimateResults div + div {
+  border-top: 1px solid var(--study-line);
+}
+#estimateResults div:first-child b {
+  color: var(--study-ink);
+  font-size: 16px;
+}
+#estimateResults small {
+  font-size: 11px;
+  color: var(--study-caption);
+}
+#estimateResults b {
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
+  overflow-wrap: anywhere;
+  max-width: 9ch;
+}
+#estimateResults p {
+  margin: 0;
+  padding: 5px 0;
+}
+#shortcutSizing #cardCalculationDetails {
+  justify-self: end;
+  margin: 0;
+  padding: 2px 3px;
+}
+#aiCircuitInput {
+  width: 100%;
+  box-sizing: border-box;
+  resize: vertical;
+  font:
+    13px/1.5 Consolas,
+    monospace;
+}
+#aiCircuitExample {
+  max-height: 12rem;
+  overflow: auto;
+  white-space: pre-wrap;
+}
+#sizingResize {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr));
+  gap: 12px;
+  align-content: start;
+}
+#sizingResize > p,
+#sizingResize > details,
+#sizingResize > div {
+  grid-column: 1/-1;
+}
+
+#detailedActuator {
+  --study-height: 34px;
+  width: min(880px, 94vw);
+  height: min(538px, calc(100dvh - 44px));
+  max-height: min(calc(100dvh - 44px), var(--dialog-room));
+}
+#detailedActuator[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+}
+#detailedActuator .actuator-study {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 16px;
+  padding: 18px 20px;
+  overflow: hidden;
+  min-height: 0;
+}
+.actuator-study h3 {
+  margin: 0 0 12px;
+  font-size: 15px;
+}
+.study-input,
+.study-output {
+  min-width: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.study-input {
+  padding: 4px 10px 5px 4px;
+  scrollbar-gutter: stable;
+}
+.study-input h3:not(:first-child) {
+  margin-top: 16px;
+  border-top: 1px solid var(--study-line);
+  padding-top: 14px;
+}
+#detailedActuator .study-input .duty-picker {
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+.study-output {
+  display: flex;
+  flex-direction: column;
+  padding: 14px 16px;
+  border: 1px solid var(--study-line);
+  border-radius: 12px;
+  background: var(--study-surface);
+}
+#studyTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+#studyTable :is(td, th) {
+  text-align: right;
+  padding: 7px 3px;
+  border-bottom: 1px solid var(--study-line);
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+#studyTable :is(td, th):first-child {
+  text-align: left;
+}
+#studyTable td:nth-child(2) {
+  font-weight: 650;
+}
+#studyTable tr:first-child td:nth-child(2) {
+  font-size: 16px;
+  color: var(--study-ink);
+}
+#studyTable th,
+#studyTable td:nth-child(3) {
+  font-size: 12px;
+  color: var(--study-caption);
+}
+#studyTable:not(.with-reference) :is(td, th):last-child {
+  display: none;
+}
+.study-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 14px;
+}
+#estimateBasis,
+#studyStatus,
+#studyDifference {
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 12px 0 0;
+  color: var(--study-caption);
+}
+#studyDifference {
+  font-weight: 600;
+  color: var(--study-ink);
+}
+#studyStatus:empty,
+#studyDifference:empty,
+#estimateBasis:empty {
+  display: none;
+}
+@media (max-width: 760px) {
+  #detailedActuator .actuator-study {
+    grid-template-columns: 1fr;
+    grid-template-rows: auto auto;
+    overflow: auto;
+    padding: 14px;
+  }
+  .study-input,
+  .study-output {
+    overflow: visible;
+  }
+}

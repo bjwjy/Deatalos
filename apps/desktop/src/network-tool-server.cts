@@ -213,14 +213,15 @@ export class NetworkToolServer {
         send(400, failure('PROTOCOL_INVALID', '请求不是有效UTF-8 JSON。'));
         return;
       }
-      const { parseNetworkToolRequest, parseServiceResult } = await import('@hyd/application');
+      const { parseNetworkToolRequest, parseServiceResult, isShootRequest } = await import('@hyd/application');
       const parsed = parseNetworkToolRequest(input);
       if (!parsed.ok) {
         send(400, parsed);
         return;
       }
       if (
-        (parsed.value.method === 'simulate' ||
+        (isShootRequest(parsed.value) ||
+          parsed.value.method === 'simulate' ||
           parsed.value.method === 'export_batch_prepare' ||
           parsed.value.method === 'export_batch_retry') &&
         !verifiedTarget

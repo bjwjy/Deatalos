@@ -8,15 +8,18 @@ import {
   type Result,
 } from '@hyd/domain';
 import type { NetworkDraftSession } from './network-draft.js';
+import { drawingChangeIds, layoutReplyProblem } from './network-layout-reply.js';
 import {
   arrangeValveNames,
   networkArrangementLabelOffsets,
   type ArrangementLabelOffsets,
 } from './network-arrangement-labels.js';
+import { refineLocalCandidates } from './network-local-candidates.js';
 import { networkDrawingRoutes, networkTreeGeometry } from './network-routing.js';
 import { planNetworkComponentPositions, planNetworkJunctionPositions } from './network-layout-placement.js';
 import {
   optimizeNetworkDrawing,
+  refineVerticalColumn,
   refineSavedWorkLines,
   type OptimizedNetworkDrawing,
 } from './network-routing-optimization.js';
@@ -28,6 +31,9 @@ import {
 } from './network-routing-cache.js';
 import { repairFallbackDrawing } from './network-route-repair.js';
 import { canonical } from './content.js';
+import { circuitWithoutControllers, controllerIds } from './network-layout-roles.js';
+import { attachedGaugeIds, withoutAttachedGauges, arrangeGauges, changedGaugeIds } from './network-gauge-layout.js';
+import { dockControllers } from './network-controller-layout.js';
 import { arrangeIndependentCircuits } from './network-independent-layout.js';
 import type { Point } from './network-tree-geometry.js';
 
@@ -120,9 +126,39 @@ function planLayoutDocument(document: unknown, input: unknown, refinePortDetours
   if (!request.ok) return request;
   const project = parsed.value,
     req = request.value;
+  if (
+    req.kind === 'layout' &&
+    [...(req.componentIds ?? []), ...req.lockedIds].some((id) => !project.design.components.some((c) => c.id === id))
+  )
+    return fail('范围或锁定列表含不存在的元件。');
+  if (req.kind !== 'routing') {
+    const controllers = controllerIds(project);
+    // Locked and out-of-scope symbols still protect their occupied space.
+    if (req.kind === 'layout') {
+      for (const id of controllers)
+        if (req.lockedIds.includes(id) || (req.componentIds && !req.componentIds.includes(id))) controllers.delete(id);
+    }
+    const gauges = req.kind === 'arrangement' ? attachedGaugeIds(project) : new Set<string>();
+    if (controllers.size || gauges.size)
+      return planWithInstruments(project, req, controllers, gauges, refinePortDetours);
+  }
   if (req.kind === 'arrangement') {
     const cached = reusableArrangement(project, networkTreeGeometry);
     if (cached) {
+      const { candidate } = refineVerticalColumn(project, networkTreeGeometry, cached.paths);
+      if (candidate)
+        return drawingPlan(
+          project,
+          req,
+          candidate.drawing.project,
+          candidate.drawing.paths,
+          {
+            metrics: candidate.metrics,
+            method: candidate.method,
+            trials: candidate.trials,
+          },
+          candidate.labelOffsets,
+        );
       if (cached.needsValveNames) {
         const old = networkArrangementLabelOffsets(project);
         const previous = [...old].map(([componentId, dx]) => ({ componentId, dx }));
@@ -200,8 +236,6 @@ function planLayoutDocument(document: unknown, input: unknown, refinePortDetours
       ? { kind: 'layout', componentIds: null, lockedIds: [], junctions: 'follow', routing: 'avoid' }
       : req;
   const ids = placementRequest.componentIds ?? project.design.components.map((c) => c.id);
-  if ([...ids, ...placementRequest.lockedIds].some((id) => !project.design.components.some((c) => c.id === id)))
-    return fail('范围或锁定列表含不存在的元件。');
   const moving = new Set(ids.filter((id) => !placementRequest.lockedIds.includes(id)));
   if (!moving.size) return fail('请选择至少一个未锁定元件。');
   const source =
@@ -248,7 +282,7 @@ function planLayoutDocument(document: unknown, input: unknown, refinePortDetours
         routes: working.value.layout.routes.map((r) => ({ connectionId: r.connectionId, mode: 'avoid' as const })),
       },
     };
-    const optimized = optimizeNetworkDrawing(ready, networkTreeGeometry, 'arrangement', refinePortDetours);
+    const optimized = optimizeNetworkDrawing(ready, networkTreeGeometry, 'arrangement', refinePortDetours, project);
     if (optimized.ok) return optimizedPlan(project, req, optimized.value);
     if (ready.design.connections.length) {
       const repaired = repairFallbackDrawing(
@@ -300,11 +334,68 @@ function planLayoutDocument(document: unknown, input: unknown, refinePortDetours
   }
   return { ok: true, value: immutable({ request: req, document: working.value, changedIds }) };
 }
+function planWithInstruments(
+  source: NetworkProject,
+  request: Exclude<NetworkLayoutRequest, { kind: 'routing' }>,
+  ids: ReadonlySet<string>,
+  gauges: ReadonlySet<string>,
+  refinePortDetours: boolean,
+): Result<NetworkLayoutPlan> {
+  const hydraulic = ids.size ? circuitWithoutControllers(source, ids) : source;
+  const circuit = withoutAttachedGauges(hydraulic, gauges);
+  const scope =
+    request.kind === 'layout' && request.componentIds
+      ? { ...request, componentIds: request.componentIds.filter((id) => !ids.has(id)) }
+      : request;
+  if (!circuit.design.components.length && !circuit.design.nodes.length)
+    return { ok: true, value: immutable({ request, document: source, changedIds: [] }) };
+  const moveCircuit = circuit.design.components.some(
+    (c) =>
+      scope.kind === 'arrangement' ||
+      (!scope.lockedIds.includes(c.id) && (!scope.componentIds || scope.componentIds.includes(c.id))),
+  );
+  const planned: Result<NetworkLayoutPlan> = moveCircuit
+    ? planLayoutDocument(circuit, scope, refinePortDetours)
+    : { ok: true as const, value: { document: circuit, changedIds: [], request: scope } };
+  if (!planned.ok) return planned;
+  const core = planned.value.document;
+  const paths = new Map<string, readonly Point[]>();
+  for (const [id, path] of networkDrawingRoutes(core)) {
+    if (!path.ok) return path;
+    paths.set(id, path.value);
+  }
+  const docked = ids.size ? dockControllers(source, core, ids, paths.values()) : { ...source, layout: core.layout };
+  if (!docked) return fail('回路两侧没有足够空间放置控制器，原图保持。');
+  let combined = { ...docked, extensions: core.extensions };
+  if (gauges.size) {
+    const probes = arrangeGauges(source, combined, paths);
+    if (!probes) return fail('测压点附近没有足够空间放置压力表，原图保持。');
+    combined = { ...combined, layout: { ...combined.layout, probes } };
+  }
+  // Preserve the hydraulic cache so dragging a controller cannot restart
+  // the orientation search. Validate the paths again with all symbols present.
+  if (request.kind === 'arrangement' && moveCircuit && paths.size)
+    return savedDrawingPlan(source, request, combined, paths, planned.value.analysis);
+  const parsed = parseNetworkProject(combined);
+  if (!parsed.ok) return parsed;
+  const changedIds = [...planned.value.changedIds, ...changedGaugeIds(source, parsed.value)];
+  for (const [index, p] of parsed.value.layout.components.entries()) {
+    const old = source.layout.components[index];
+    if (ids.has(p.componentId) && (p.x !== old?.x || p.y !== old?.y)) changedIds.push(p.componentId);
+  }
+  return { ok: true, value: immutable({ request, document: parsed.value, changedIds }) };
+}
+
 function optimizedPlan(
   before: NetworkProject,
   request: NetworkLayoutRequest,
   result: OptimizedNetworkDrawing,
 ): Result<NetworkLayoutPlan> {
+  if (request.kind === 'arrangement') {
+    const compact = refineVerticalColumn(result.drawing.project, networkTreeGeometry, result.drawing.paths, before);
+    if (compact.trials) result = { ...(compact.candidate ?? result), trials: result.trials + compact.trials };
+    result = refineLocalCandidates(result, networkTreeGeometry, before);
+  }
   return drawingPlan(
     before,
     request,
@@ -318,12 +409,6 @@ function optimizedPlan(
     result.labelOffsets,
   );
 }
-function movedLabelIds(before: NetworkProject, after: NetworkProject): string[] {
-  const old = networkArrangementLabelOffsets(before),
-    next = networkArrangementLabelOffsets(after);
-  return [...new Set([...old.keys(), ...next.keys()])].filter((id) => old.get(id) !== next.get(id));
-}
-
 function drawingPlan(
   before: NetworkProject,
   request: NetworkLayoutRequest,
@@ -332,7 +417,9 @@ function drawingPlan(
   analysis?: NetworkLayoutPlan['analysis'],
   labelOffsets?: ArrangementLabelOffsets,
 ): Result<NetworkLayoutPlan> {
-  const parsed = parseNetworkProject(
+  return savedDrawingPlan(
+    before,
+    request,
     saveTreeRoutes(
       project,
       paths,
@@ -341,32 +428,26 @@ function drawingPlan(
         ? arrangeValveNames(project, paths, labelOffsets ?? [], networkArrangementLabelOffsets(before))
         : undefined,
     ),
+    paths,
+    analysis,
   );
+}
+function savedDrawingPlan(
+  before: NetworkProject,
+  request: NetworkLayoutRequest,
+  drawing: NetworkProject,
+  paths: ReadonlyMap<string, readonly Point[]>,
+  analysis?: NetworkLayoutPlan['analysis'],
+): Result<NetworkLayoutPlan> {
+  const parsed = parseNetworkProject(drawing);
   if (!parsed.ok) return parsed;
-  const document = parsed.value,
-    changedIds: string[] = [],
-    oldPaths = readTreeRoutes(before, networkTreeGeometry);
+  const document = parsed.value;
   if (
     readTreeRoutes(document, networkTreeGeometry)?.size !==
     document.layout.routes.filter((r) => r.mode === 'avoid').length
   )
     return fail('走线未通过保存后的几何校验，原图保持。');
-  for (const p of document.layout.components) {
-    const old = before.layout.components.find((c) => c.componentId === p.componentId);
-    if (old?.x !== p.x || old?.y !== p.y || (old.rotation ?? 0) !== (p.rotation ?? 0) || old.mirrored !== p.mirrored)
-      changedIds.push(p.componentId);
-  }
-  for (const id of movedLabelIds(before, document)) if (!changedIds.includes(id)) changedIds.push(id);
-  for (const p of document.layout.nodes) {
-    const old = before.layout.nodes.find((n) => n.nodeId === p.nodeId);
-    if (old?.x !== p.x || old?.y !== p.y) changedIds.push(p.nodeId);
-  }
-  for (const [id, path] of paths)
-    if (
-      document.layout.routes.some((r) => r.connectionId === id && r.mode === 'avoid') &&
-      JSON.stringify(oldPaths?.get(id)) !== JSON.stringify(path)
-    )
-      changedIds.push(id);
+  const changedIds = drawingChangeIds(before, document, paths);
   return {
     ok: true,
     value: immutable({
@@ -424,45 +505,11 @@ function readPreparedPlan(
     return fail('后台布局回复与请求不一致，或改变了设计/工程资料；未应用。');
   if (
     canonical(value.document.layout.viewport ?? null) !== canonical(source.layout.viewport ?? null) ||
-    canonical(value.document.layout.texts ?? []) !== canonical(source.layout.texts ?? []) ||
-    canonical(value.document.layout.probes ?? []) !== canonical(source.layout.probes ?? [])
+    canonical(value.document.layout.texts ?? []) !== canonical(source.layout.texts ?? [])
   )
-    return fail('后台布局回复改变了视图、文本或探针布局；未应用。');
-  const ids = new Set([
-    ...source.design.components.map((c) => c.id),
-    ...source.design.nodes.map((n) => n.id),
-    ...source.design.connections.map((e) => e.id),
-  ]);
-  if (changedIds.some((id) => !ids.has(id))) return fail('后台布局回复包含不存在的对象。');
-  if (expected.kind === 'arrangement' && movedLabelIds(source, value.document).some((id) => !changedIds.includes(id)))
-    return fail('后台整理回复遗漏了已改变位置的元件名称。');
-  if (expected.kind === 'routing') {
-    if (
-      canonical(value.document.layout.components) !== canonical(source.layout.components) ||
-      canonical(value.document.layout.nodes) !== canonical(source.layout.nodes)
-    )
-      return fail('自动理线不能移动元件或分支节点。');
-    for (const route of source.layout.routes)
-      if (
-        (route.mode === 'manual' || (expected.connectionIds && !expected.connectionIds.includes(route.connectionId))) &&
-        canonical(value.document.layout.routes.find((item) => item.connectionId === route.connectionId)) !==
-          canonical(route)
-      )
-        return fail('自动理线回复改变了手动路径或范围外路径。');
-  } else if (expected.kind === 'layout') {
-    for (const position of source.layout.components)
-      if (
-        (expected.lockedIds.includes(position.componentId) ||
-          (expected.componentIds && !expected.componentIds.includes(position.componentId))) &&
-        canonical(value.document.layout.components.find((item) => item.componentId === position.componentId)) !==
-          canonical(position)
-      )
-        return fail('布局回复移动了锁定或范围外元件。');
-    if (expected.routing !== 'avoid' && canonical(value.document.layout.routes) !== canonical(source.layout.routes))
-      return fail('保留路径的布局回复改变了路径。');
-    if (expected.junctions !== 'follow' && canonical(value.document.layout.nodes) !== canonical(source.layout.nodes))
-      return fail('保留分支节点的布局回复移动了节点。');
-  }
+    return fail('后台布局回复改变了视图或文本，未应用。');
+  const problem = layoutReplyProblem(source, value);
+  if (problem) return fail(problem);
   // Analysis is optional planner diagnostics; commit consumes only this parsed
   // layout payload. It never accepts physics or arbitrary worker-owned state.
   return { ok: true, value: immutable(value) };

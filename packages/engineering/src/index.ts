@@ -84,5 +84,14 @@ export { storagePipeEligible } from './network-duty-storage-line.js';
 export { loadStudyChoices, loadStudies, suctionPipeEligible } from './network-duty-overrunning.js';
 
 export { transientKind } from './network-duty-transient.js';
+export { evaluateActuator } from './actuator-estimate.js';
+export {
+  estimateActuators,
+  estimateFields,
+  estimateGroups,
+  estimateRule,
+  isDoubleActing,
+} from './actuator-estimate-input.js';
+export type { EstimateActuator, EstimateDraft, EstimateField, EstimateMode } from './actuator-estimate-input.js';
 
 export { serviceMode, serviceStudies, serviceTargets, sharedFeedbackCircuit } from './network-duty-calibrated.js';

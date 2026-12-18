@@ -213,7 +213,10 @@ export function structuredBranchLayouts(
           components: project.layout.components.map((p) => required(placements.get(p.componentId))),
         },
       });
-      const box = (id: string) => required(obstacles(current()).find((b) => b.id === id));
+      const box = (id: string) =>
+        geometry.componentBounds
+          ? required(geometry.componentBounds(required(components.get(id)), required(placements.get(id))) ?? undefined)
+          : required(obstacles(current()).find((b) => b.id === id));
       const name = (id: string) => networkComponentNameBox(required(components.get(id)), required(placements.get(id)));
       const port = (id: string, portId: string) =>
         required(position(current(), { kind: 'port', componentId: id, portId }) ?? undefined);

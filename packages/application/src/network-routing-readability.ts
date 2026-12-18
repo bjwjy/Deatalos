@@ -117,7 +117,7 @@ export function hasOpenPortDetour(project: NetworkProject, paths: Paths, geometr
 }
 
 /** Tree paths are compact (real corners and endpoints). Shared jogs are visible only once. */
-function readability({ project, paths }: HydraulicTreeDrawing) {
+export function readability({ project, paths }: HydraulicTreeDrawing) {
   const component = new Map(project.design.components.map((c) => [c.id, c.typeId]));
   const shortJogs = new Set<string>(),
     families = new Map<string, Map<string, number>>();
@@ -156,7 +156,7 @@ function crossesBox(points: readonly Point[], box: Box): boolean {
   return points.some((point, i) => i > 0 && !drawingSegmentClear(required(points[i - 1]), point, boxes));
 }
 
-function addsTextCrossing(project: NetworkProject, previous: Paths, proposed: Paths): boolean {
+export function addsTextCrossing(project: NetworkProject, previous: Paths, proposed: Paths): boolean {
   const textBoxes = (project.layout.texts ?? []).map((t) => ({
     left: t.x,
     right: t.x + t.width,
@@ -185,13 +185,13 @@ const qualityMeasures = [
   'score',
 ] as const;
 type ScoredDrawing = { readonly drawing: HydraulicTreeDrawing; readonly metrics: NetworkRoutingScore };
-export function improvesReadability(before: ScoredDrawing, next: ScoredDrawing, alignedWorkingPair = false): boolean {
+export function improvesReadability(before: ScoredDrawing, next: ScoredDrawing, geometryImproved = false): boolean {
   if (!next.metrics.valid || qualityMeasures.some((k) => next.metrics[k] > before.metrics[k] + 1e-8)) return false;
   const a = readability(before.drawing),
     b = readability(next.drawing);
   if (b.shortJogs > a.shortJogs || b.exceptions > a.exceptions) return false;
   const better =
-    alignedWorkingPair ||
+    geometryImproved ||
     b.shortJogs < a.shortJogs ||
     b.exceptions < a.exceptions ||
     qualityMeasures.some((k) => next.metrics[k] < before.metrics[k] - 1e-8);

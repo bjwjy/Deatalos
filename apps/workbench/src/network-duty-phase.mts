@@ -84,7 +84,7 @@ function valveControls(components: readonly NetworkComponent[], valves: ValveCon
     .filter((c) => c.typeId === 'valve')
     .map(
       (c) =>
-        `<label>${esc(c.label)}<select data-duty-valve="${esc(c.id)}" data-field-label="${esc(c.label)} 阀位"><option value="">自动识别阀位</option>${networkValvePositions(
+        `<label><select aria-label="${esc(c.label)} 阀位" title="${esc(c.label)} 阀位" data-duty-valve="${esc(c.id)}" data-field-label="${esc(c.label)} 阀位"><option value="">自动识别阀位</option>${networkValvePositions(
           c,
         )
           .map((v) => '<option value="' + v + '">' + esc(positionDisplayName(v, c)) + '</option>')
@@ -208,7 +208,6 @@ export function createDutyPhase(
     `<label>工况名称<input data-duty-name value="工况 ${phaseNumber}" maxlength="80"></label>` +
     '<label class="phase-included"><input type="checkbox" data-duty-included checked>纳入本次计算</label>' +
     '<button type="button" data-remove-phase>删除工况</button></div>' +
-    '<p class="muted">同一工况内的勾选动作同时发生。先后动作请分到不同工况。</p>' +
     valveControls(components, valves) +
     actuators
       .map((part) => {

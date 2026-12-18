@@ -5,6 +5,7 @@ import {
   validateNetworkSequence,
   parseNetworkProject,
   networkProbePressure,
+  type NetworkComponent,
   type NetworkProject,
   type NetworkSnapshot,
   type NetworkSequence,
@@ -220,6 +221,53 @@ export class NetworkSequenceRun {
   }
 }
 
+/** Ignore the edited controller so a legacy collision can be resolved one target at a time. */
+function controllerClaims(project: NetworkProject, exceptId?: string): ReadonlyMap<string, NetworkComponent> {
+  const owners = new Map<string, NetworkComponent>();
+  for (const c of project.design.components) {
+    if (c.id === exceptId || !c.controller) continue;
+    for (const step of c.controller.steps) for (const command of step.commands) owners.set(command.componentId, c);
+  }
+  return owners;
+}
+
+/** Display text for the target picker. A missing label never releases ownership. */
+export function controllerOwners(project: NetworkProject, exceptId?: string): ReadonlyMap<string, string> {
+  const names = new Map<string, string>();
+  for (const [target, owner] of controllerClaims(project, exceptId))
+    names.set(target, owner.label.trim() ? owner.label : owner.id);
+  return names;
+}
+
+/** Every nonempty step claims the same target for the entire run, including intervening waits. */
+export function checkControllerClaim(
+  owners: ReadonlyMap<string, NetworkComponent>,
+  id: string,
+  sequence: NetworkSequence,
+): Result<string> {
+  const targets = new Set(sequence.steps.flatMap((step) => step.commands.map((command) => command.componentId)));
+  const [target] = targets;
+  const field = '/design/components/' + id + '/controller';
+  if (targets.size !== 1 || target === undefined) {
+    const message = targets.size
+      ? '每个控制器只能接管一个目标元件。'
+      : '控制器 ' + id + ' 没有控制指令，请至少为一个动作配置指令后再启动。';
+    return { ok: false, diagnostics: [diagnostic('CONTROLLER_CONFLICT', field, message)] };
+  }
+  const owner = owners.get(target);
+  if (owner !== undefined && owner.id !== id) {
+    const name = owner.label.trim() ? '“' + owner.label + '”（' + owner.id + '）' : owner.id;
+    const message = '控制器 ' + id + ' 与 ' + name + ' 同时接管元件 ' + target + '，请选择其他目标。';
+    return { ok: false, diagnostics: [diagnostic('CONTROLLER_CONFLICT', field, message)] };
+  }
+  return { ok: true, value: target };
+}
+
+export function checkControllerTarget(project: NetworkProject, id: string, sequence: NetworkSequence): Result<true> {
+  const claim = checkControllerClaim(controllerClaims(project, id), id, sequence);
+  return claim.ok ? { ok: true, value: true } : claim;
+}
+
 /** Configuration is persisted outside physical design; the document session still owns undo/save/revisions. */
 export function planNetworkSequence(document: unknown, componentId: string, input: unknown): Result<NetworkProject> {
   const project = parseNetworkProject(document);
@@ -240,5 +288,9 @@ export function planNetworkSequence(document: unknown, componentId: string, inpu
     });
   if (input === null) return replace(null);
   const sequence = validateNetworkSequence(project.value, input, componentId);
-  return sequence.ok ? replace(sequence.value) : sequence;
+  if (!sequence.ok) return sequence;
+  // A probe-only draft owns no actuator. Starting a fleet still requires one target per controller.
+  if (sequence.value.steps.every((step) => !step.commands.length)) return replace(sequence.value);
+  const checked = checkControllerTarget(project.value, componentId, sequence.value);
+  return checked.ok ? replace(sequence.value) : checked;
 }

@@ -1,14 +1,21 @@
-import { planNetworkSequence, planNetworkProbe, type NetworkDraftSession } from '@hyd/application';
+import { controllerOwners, planNetworkSequence, planNetworkProbe, type NetworkDraftSession } from '@hyd/application';
+import { networkDefinition, networkProbeName, sequenceConditionText, type NetworkProject } from '@hyd/domain';
 import {
-  networkDefinition,
-  networkValvePositions,
-  networkProbeName,
-  isLinearActuatorType,
-  sequenceConditionText,
-  type SequenceLeafCondition,
-  type NetworkSequenceStep,
-  type NetworkProject,
-} from '@hyd/domain';
+  actionRow,
+  commandField,
+  conditionFields,
+  conditionRow,
+  displacementTarget,
+  field,
+  inputValue,
+  keepsState,
+  number,
+  numeric,
+  portChoices,
+  readScaled,
+  select,
+} from './network-controller-form.mjs';
+import { controllerSteps } from './network-controller-steps.mjs';
 import type { NetworkRuntime } from './network-runtime-controller.mjs';
 import { element as $, escapeHtml as esc } from './network-dom.mjs';
 import { teachingDemoButton } from './network-teaching-demo.mjs';
@@ -17,6 +24,35 @@ interface Hooks {
   editor(): NetworkDraftSession;
   simulation: NetworkRuntime;
   apply(project: NetworkProject): boolean;
+}
+type CommandDraft = { readonly keep: boolean; readonly value: string } & (
+  { readonly kind: 'position' } | { readonly kind: 'displacement'; readonly fraction: number | null }
+);
+function commandDraft(box: Element): CommandDraft {
+  const keep = keepsState(box);
+  return box.querySelector('[data-field=displacement]')
+    ? {
+        keep,
+        kind: 'displacement',
+        value: inputValue(box, 'displacement'),
+        fraction: readScaled(box, 'displacement', 100),
+      }
+    : { keep, kind: 'position', value: inputValue(box, 'position') };
+}
+function restoreCommand(box: Element, draft: CommandDraft): boolean {
+  const keep = box.querySelector<HTMLInputElement>('[data-field=keep] input');
+  if (keep) keep.checked = draft.keep;
+  const percent = box.querySelector<HTMLInputElement>('[data-field=displacement] input');
+  if (percent) {
+    if (draft.kind === 'displacement') {
+      percent.value = percent.defaultValue = draft.value;
+      if (draft.fraction !== null) percent.dataset.originalSi = String(draft.fraction);
+    }
+    return draft.keep || percent.value !== '';
+  }
+  for (const radio of box.querySelectorAll<HTMLInputElement>('input[type=radio]'))
+    radio.checked = draft.kind === 'position' && radio.value === draft.value;
+  return draft.keep || !!inputValue(box, 'position');
 }
 /** Form buffers only. Validation, persistence, history and execution belong to the application/session. */
 export function createNetworkControllers(hooks: Hooks) {
@@ -32,179 +68,104 @@ export function createNetworkControllers(hooks: Hooks) {
     physicalRevision = -1,
     saved = '',
     dirty = false;
-  const number = (value: unknown, unit = '') =>
-    `<input type="number" step="any" value="${esc(value)}" aria-label="${esc(unit)}">`;
-  const select = (options: readonly { value: string; label: string }[], selected: string) =>
-    `<select>${options.map((o) => `<option value="${esc(o.value)}"${o.value === selected ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`;
-  const choices = (items: readonly { id: string; label: string }[]) =>
-    items.map((c) => ({ value: c.id, label: c.label }));
-  const kinds = [
-    { value: 'time', label: '本步时间 / s' },
-    { value: 'position', label: '缸位置 / mm' },
-    { value: 'probe-pressure', label: '压力表 / MPa' },
-    { value: 'pressure-switch', label: '压力开关触点' },
-    { value: 'pressure', label: '已有油口表压 / MPa' },
-    { value: 'flow', label: '流量计／油口流量 / L/min' },
-  ];
-  function inputValue(root: ParentNode, name: string): string {
-    const input = root.querySelector(`[data-field="${name}"] input, [data-field="${name}"] select`);
-    return input instanceof HTMLInputElement || input instanceof HTMLSelectElement ? input.value : '';
-  }
-  function numeric(root: ParentNode, name: string): number | null {
-    const v = inputValue(root, name).trim();
-    return v && Number.isFinite(Number(v)) ? Number(v) : null;
-  }
-  const field = (key: string, content: string) => `<span data-field="${key}">${content}</span>`;
-  function conditionRow(c?: SequenceLeafCondition): string {
-    const kind = c?.kind ?? 'time',
-      project = hooks.editor().document;
-    if (c?.kind === 'pressure-switch') {
-      const switches = project.design.components.filter((item) => item.typeId === 'adjustable-pressure-switch');
-      return `<div class="controller-condition" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0">
-        ${field('kind', select(kinds, kind))}
-        ${field('source', select(choices(switches), c.componentId || switches[0]?.id || ''))}
-        ${field(
-          'contact',
-          select(
-            [
-              { value: 'closed', label: '触点闭合' },
-              { value: 'open', label: '触点断开' },
-            ],
-            c.contact,
-          ),
-        )}
-        <label>连续满足 / s ${field('hold', number(c.holdS, '连续满足 s'))}</label>
-        <button type="button" data-remove-condition>删除条件</button>
-      </div>`;
-    }
-    if (c?.kind === 'probe-pressure')
-      return `<div class="controller-condition" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0">${field('kind', select(kinds, c.kind))}${field(
-        'source',
-        select(
-          (project.controlProbes ?? []).map((p) => ({ value: p.id, label: networkProbeName(project, p) })),
-          c.probeId,
-        ),
-      )}${field(
-        'comparison',
-        select(
-          [
-            { value: 'gte', label: '≥' },
-            { value: 'lte', label: '≤' },
-          ],
-          c.comparison,
-        ),
-      )}${field('value', number(c.thresholdPa / 1e6, '表压 MPa'))}<label>连续满足 / s ${field('hold', number(c.holdS, '连续满足 s'))}</label><button type="button" data-remove-condition>删除条件</button></div>`;
-    const components =
-      kind === 'position'
-        ? project.design.components.filter((c) => isLinearActuatorType(c.typeId))
-        : project.design.components
-            .filter((c) =>
-              networkDefinition(c.definition.id, c.definition.version)?.ports.some((p) => p.domain === 'hydraulic'),
-            )
-            .sort((a, b) => Number(b.typeId === 'flow-meter') - Number(a.typeId === 'flow-meter'));
-    const componentId = (c && c.kind !== 'time' ? c.componentId : '') || components[0]?.id || '';
-    const component = project.design.components.find((v) => v.id === componentId);
-    const ports = component
-      ? (networkDefinition(component.definition.id, component.definition.version)
-          ?.ports.filter((p) => p.domain === 'hydraulic')
-          .map((p) => ({ value: p.id, label: p.id })) ?? [])
-      : [];
-    return `<div class="controller-condition" style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin:6px 0">
-      ${field('kind', select(kinds, kind))}
-      ${
-        kind === 'time'
-          ? field('value', number(c?.kind === 'time' ? c.durationS : 1, '本步时间 s'))
-          : `${field('source', select(choices(components), componentId))}${kind === 'pressure' || kind === 'flow' ? field('port', select(ports, c?.kind === 'pressure' || c?.kind === 'flow' ? c.portId : (ports[0]?.value ?? ''))) : ''}${field(
-              'comparison',
-              select(
-                [
-                  { value: 'gte', label: '≥' },
-                  { value: 'lte', label: '≤' },
-                ],
-                c && c.kind !== 'time' ? c.comparison : 'gte',
-              ),
-            )}${field('value', number(c?.kind === 'position' ? c.thresholdM * 1000 : c?.kind === 'pressure' ? c.thresholdPa / 1e6 : c?.kind === 'flow' ? c.thresholdM3PerS * 60000 : '', kind === 'position' ? '位置 mm' : kind === 'flow' ? '有符号流量 L/min' : '表压 MPa'))}${kind === 'flow' ? '<span>流入油口为正；流量计A口表示A→B</span>' : ''}<label>连续满足 / s ${field('hold', number(c && c.kind !== 'time' ? c.holdS : 0.02, '连续满足 s'))}</label>`
-      }
-      <button type="button" data-remove-condition>删除条件</button></div>`;
-  }
+  const steps = controllerSteps();
+  const area = $('controllerActions');
   const targetComponent = () =>
     hooks.editor().document.design.components.find((c) => c.id === inputValue(form, 'target'));
-  const displacementTarget = () => {
-    const c = targetComponent();
-    return c && networkDefinition(c.definition.id, c.definition.version)?.control === 'displacement';
-  };
-  function commandField(command?: NetworkSequenceStep['commands'][number]): string {
-    if (displacementTarget())
-      return (
-        '排量给定 / % ' +
-        field('displacement', number(command?.kind === 'displacement' ? command.value * 100 : '', '排量给定 %'))
-      );
-    const valve = targetComponent();
-    const positions = valve ? networkValvePositions(valve) : [];
-    const names = { extend: '前进位', neutral: '中位', retract: '退回位' };
-    return (
-      '阀位 ' +
-      field(
-        'position',
-        select(
-          positions.map((p) => ({ value: p, label: names[p] })),
-          command?.kind === 'position' ? command.positionId : (positions[0] ?? ''),
-        ),
-      )
-    );
+  let previousTarget = '',
+    generation = 0,
+    version = 0;
+  const byAction = new WeakMap<Element, Map<string, CommandDraft>>();
+  const conditionDrafts = new WeakMap<Element, Map<string, Element>>();
+  function message(text: string, error = false) {
+    const status = $('controllerMessage');
+    status.textContent = text;
+    status.classList.toggle('is-error', error);
   }
-  function actionRow(step?: NetworkSequenceStep): string {
-    const condition = step?.until;
-    const leaves =
-      condition?.kind === 'all' || condition?.kind === 'any'
-        ? condition.conditions
-        : condition
-          ? [condition]
-          : [undefined];
-    return `<fieldset class="controller-action" data-step-id="${esc(step?.id ?? crypto.randomUUID())}" style="margin:12px 0"><legend>动作</legend>
-      <label>名称 ${field('name', `<input value="${esc(step?.name ?? '新动作')}" maxlength="80">`)}</label>
-      <label data-command-field>${commandField(step?.commands[0])}</label>
-      <label>等待超时 / s ${field('timeout', number(step?.timeoutS ?? 5, '等待超时 s'))}</label>
-      <label>条件关系 ${field(
-        'mode',
-        select(
-          [
-            { value: 'all', label: '全部满足（且）' },
-            { value: 'any', label: '任一满足（或）' },
-          ],
-          condition?.kind === 'any' ? 'any' : 'all',
-        ),
-      )}</label>
-      <div class="controller-conditions">${leaves.map(conditionRow).join('')}</div>
-      <button type="button" data-add-condition>添加条件</button> <button type="button" data-up-action>上移</button> <button type="button" data-down-action>下移</button> <button type="button" data-remove-action>删除动作</button>
-    </fieldset>`;
+  function markDirty() {
+    version++;
+    dirty = true;
+    for (const field of form.querySelectorAll('[aria-invalid]')) field.removeAttribute('aria-invalid');
+    message('有未应用的修改');
   }
-  function message(text: string): void {
-    $('controllerMessage').textContent = text;
+  function switchTarget(next: string) {
+    const target = targetComponent();
+    let reset = false;
+    for (const row of steps.rows()) {
+      const box = row.querySelector<HTMLElement>('[data-command-field]');
+      if (!box) continue;
+      const drafts = byAction.get(box) ?? new Map<string, CommandDraft>();
+      byAction.set(box, drafts);
+      const old = commandDraft(box);
+      if (previousTarget) drafts.set(previousTarget, old);
+      box.innerHTML = commandField(target, row.dataset.stepId ?? '');
+      const draft = drafts.get(next) ?? (previousTarget || old.keep ? old : undefined);
+      if (draft && !restoreCommand(box, draft) && next) reset = true;
+      steps.refresh(row);
+    }
+    previousTarget = next;
+    const owner = controllerOwners(hooks.editor().document, id).get(next);
+    if (owner !== undefined) message('该目标已由“' + owner + '”接管，请选择其他元件。', true);
+    else if (reset) message('请补全各动作的阀位或排量给定。', true);
+    else if (!next) message('请先选择控制目标。');
   }
   function open(componentId: string): void {
     const editor = hooks.editor(),
-      component = editor.document.design.components.find((c) => c.id === componentId);
+      project = editor.document;
+    const component = project.design.components.find((c) => c.id === componentId);
     if (!component || component.typeId !== 'dynamic-controller') return;
+    generation++;
     id = componentId;
     sessionId = editor.documentSessionId;
     physicalRevision = editor.physicsRevision;
     saved = JSON.stringify(component.controller);
-    dirty = !component.controller;
-    $('controllerTitle').textContent = component.label;
-    const targets = editor.document.design.components.filter((c) => {
+    dirty = false;
+    $('controllerTitle').textContent = component.label.trim() || id;
+    const owners = controllerOwners(project, id);
+    const targets = project.design.components.filter((c) => {
       const control = networkDefinition(c.definition.id, c.definition.version)?.control;
-      return control === 'position' || (control === 'displacement' && !c.motorDisplacementCurve?.enabled);
+      return (
+        control === 'position' ||
+        (control === 'displacement' && !c.motorDisplacementCurve?.enabled && !c.externalMotorControl)
+      );
     });
-    form.innerHTML = `<label>控制器名称 ${field('controllerName', `<input maxlength="60" value="${esc(component.label)}">`)}</label><label>控制目标 ${field('target', select([{ value: '', label: '请选择换向阀或变量泵／马达' }, ...choices(targets)], component.controller?.steps.flatMap((s) => s.commands)[0]?.componentId ?? ''))}</label> <label>循环次数（1～100） ${field('cycles', number(component.controller?.cycles ?? 1, '循环次数'))}</label><div id="controllerActions"></div><button type="button" id="addControllerAction">添加动作</button><p>保存配置后，关闭本窗口并使用顶部“运行”启动；暂停后再次点“运行”继续。</p>`;
-    $('controllerActions').innerHTML = (component.controller?.steps ?? [undefined]).map(actionRow).join('');
+    const options = targets.map((c) => ({
+      value: c.id,
+      label: c.label + (owners.has(c.id) ? '（由' + owners.get(c.id) + '接管）' : ''),
+    }));
+    const free = targets.filter((c) => !owners.has(c.id));
+    const savedTargets = new Set(component.controller?.steps.flatMap((s) => s.commands.map((c) => c.componentId)));
+    const savedId = savedTargets.size === 1 ? [...savedTargets][0] : undefined;
+    const initial = savedId ?? (!component.controller && free.length === 1 ? free[0]?.id : '') ?? '';
+    const setup = form.querySelector('.controller-setup');
+    if (!setup) throw new Error('Controller settings not mounted');
+    setup.innerHTML = `<label>控制器名称${field('controllerName', `<input maxlength="60" value="${esc(component.label)}">`)}</label>
+      <label>控制目标${field('target', select([{ value: '', label: targets.length ? '选择换向阀、变量泵或马达' : '没有可用的控制目标' }, ...options], initial))}</label>
+      <label>循环次数${field('cycles', number(component.controller?.cycles ?? 1, '循环次数', '1 ～ 100'))}</label>`;
+    previousTarget = inputValue(form, 'target');
+    area.innerHTML = (component.controller?.steps ?? [undefined])
+      .map((step) => actionRow(project, targetComponent(), step))
+      .join('');
+    steps.sync();
     message(
       component.controller
-        ? '配置已载入；顶部运行会执行所有已放置的控制器。'
-        : '填写控制目标和动作后保存配置。默认时间仅为可编辑初稿。',
+        ? '关闭后点击顶部“运行”，启动所有控制器。'
+        : initial
+          ? '已选中唯一可用的目标，请核对动作。'
+          : '选择控制目标，再设置动作。',
     );
+    if (savedTargets.size > 1) message('原程序含多个目标。请明确选择一个目标用于所有发指令的动作。', true);
+    else if (component.controller && !savedTargets.size) message('所有动作均为等待。启动前请至少为一个动作配置指令。');
+    else if (!targets.length) message('请先添加换向阀或可由控制器给定排量的变量泵、马达。', true);
+    else if (savedId && !previousTarget) message('原控制目标已失效，请重新选择。', true);
+    else if (owners.has(previousTarget))
+      message('该目标已由“' + owners.get(previousTarget) + '”接管，请重新选择。', true);
+    else if (!free.length) message('所有目标都已被其他控制器接管。', true);
+    const progress = $('controllerProgress');
+    if (progress instanceof HTMLDetailsElement) progress.open = false;
     if (teaching && !teaching.isConnected) $('closeController').before(teaching);
     if (!dialog.open) dialog.showModal();
+    $('controllerStepList').scrollTop = 0;
     render();
   }
   function leaf(row: Element): unknown {
@@ -224,7 +185,7 @@ export function createNetworkControllers(hooks: Hooks) {
         probeId: inputValue(row, 'source'),
         comparison: inputValue(row, 'comparison'),
         holdS: numeric(row, 'hold'),
-        thresholdPa: value === null ? null : value * 1e6,
+        thresholdPa: readScaled(row, 'value', 1e-6),
       };
     return {
       kind,
@@ -232,33 +193,92 @@ export function createNetworkControllers(hooks: Hooks) {
       comparison: inputValue(row, 'comparison'),
       holdS: numeric(row, 'hold'),
       ...(kind === 'position'
-        ? { thresholdM: value === null ? null : value / 1000 }
+        ? { thresholdM: readScaled(row, 'value', 1000) }
         : kind === 'flow'
-          ? { portId: inputValue(row, 'port'), thresholdM3PerS: value === null ? null : value / 60000 }
-          : { portId: inputValue(row, 'port'), thresholdPa: value === null ? null : value * 1e6 }),
+          ? { portId: inputValue(row, 'port'), thresholdM3PerS: readScaled(row, 'value', 60000) }
+          : { portId: inputValue(row, 'port'), thresholdPa: readScaled(row, 'value', 1e-6) }),
     };
   }
-  async function save(): Promise<void> {
+  function readCondition(row: Element): unknown {
+    const conditions = [...row.querySelectorAll('.controller-condition')].map(leaf);
+    // Preserve legacy single leaves as well as explicit single-item groups.
+    if (row.hasAttribute('data-leaf') && conditions.length === 1) return conditions[0];
+    return { kind: inputValue(row, 'mode'), conditions };
+  }
+  function issue(root: HTMLElement, key: string, explanation: string): false {
+    const row = root.closest<HTMLElement>('.controller-action');
+    if (row) steps.activate(row);
+    const input = root.querySelector<HTMLElement>('[data-field="' + key + '"] :is(input,select)');
+    input?.setAttribute('aria-invalid', 'true');
+    input?.focus({ preventScroll: true });
+    input?.scrollIntoView({ block: 'nearest' });
+    message((row ? '第 ' + (steps.rows().indexOf(row) + 1) + ' 步 · ' : '') + explanation, true);
+    return false;
+  }
+  function checkDraft(): boolean {
+    if (!inputValue(form, 'controllerName').trim()) return issue(form, 'controllerName', '请输入控制器名称。');
+    const target = targetComponent();
+    if (!target && steps.rows().some((row) => !keepsState(row))) return issue(form, 'target', '请选择控制目标。');
+    const cycles = numeric(form, 'cycles');
+    if (!cycles || !Number.isInteger(cycles) || cycles < 1 || cycles > 100)
+      return issue(form, 'cycles', '循环次数应为 1 ～ 100 的整数。');
+    for (const row of steps.rows()) {
+      if (!inputValue(row, 'name').trim()) return issue(row, 'name', '请输入动作名称。');
+      if (!keepsState(row) && displacementTarget(target)) {
+        const percent = numeric(row, 'displacement');
+        if (percent === null || percent < 0 || percent > 100)
+          return issue(row, 'displacement', '排量给定应为 0 ～ 100%。');
+      } else if (!keepsState(row) && !inputValue(row, 'position')) return issue(row, 'position', '请选择阀位。');
+      const timeout = numeric(row, 'timeout');
+      if (timeout === null || timeout < 0.01 || timeout > 3600)
+        return issue(row, 'timeout', '超时上限应为 0.01 ～ 3600 s。');
+      for (const condition of row.querySelectorAll<HTMLElement>('.controller-condition')) {
+        const kind = inputValue(condition, 'kind'),
+          v = numeric(condition, 'value');
+        if (kind === 'time') {
+          if (v === null || v < 0.01 || v > 3600) return issue(condition, 'value', '持续时间应为 0.01 ～ 3600 s。');
+          if (v > timeout) return issue(row, 'timeout', '超时上限不能短于持续时间 ' + v + ' s。');
+        } else {
+          if (!inputValue(condition, 'source')) return issue(condition, 'source', '请先选择有效的测量来源。');
+          if ((kind === 'flow' || kind === 'pressure') && !inputValue(condition, 'port'))
+            return issue(condition, 'port', '请重新选择油口。');
+          if (kind !== 'pressure-switch' && v === null) return issue(condition, 'value', '请输入阈值。');
+          const hold = numeric(condition, 'hold');
+          if (hold === null || hold < 0.01 || hold > 10)
+            return issue(condition, 'hold', '连续满足时间应为 0.01 ～ 10 s。');
+          if (hold > timeout) return issue(row, 'timeout', '超时上限不能短于连续满足时间。');
+        }
+      }
+    }
+    return true;
+  }
+  async function save(closeAfter = false): Promise<void> {
+    const opened = generation,
+      submitted = version;
+    const apply = $('saveController'),
+      finish = $('finishController');
+    if (apply.hasAttribute('disabled')) return;
+    if (!checkDraft()) return;
+
     const editor = hooks.editor(),
       revision = editor.revision,
       documentSession = editor.documentSessionId;
     const target = inputValue(form, 'target');
-    const displacement = displacementTarget();
+    const displacement = displacementTarget(targetComponent());
     const program = {
       version: 1,
       cycles: numeric(form, 'cycles'),
       steps: [...form.querySelectorAll('.controller-action')].map((row) => ({
         id: row.getAttribute('data-step-id'),
         name: inputValue(row, 'name'),
-        commands: [
-          displacement
-            ? { componentId: target, kind: 'displacement', source: 'controller', value: percentFraction(row) }
-            : { componentId: target, kind: 'position', positionId: inputValue(row, 'position') },
-        ],
-        until: {
-          kind: inputValue(row, 'mode'),
-          conditions: [...row.querySelectorAll('.controller-condition')].map(leaf),
-        },
+        commands: keepsState(row)
+          ? []
+          : [
+              displacement
+                ? { componentId: target, kind: 'displacement', source: 'controller', value: percentFraction(row) }
+                : { componentId: target, kind: 'position', positionId: inputValue(row, 'position') },
+            ],
+        until: readCondition(row),
         timeoutS: numeric(row, 'timeout'),
       })),
     };
@@ -268,15 +288,46 @@ export function createNetworkControllers(hooks: Hooks) {
       name: inputValue(form, 'controllerName'),
     });
     if (!renamed.ok) {
-      message(renamed.diagnostics.map((d) => d.message).join('；'));
+      issue(form, 'controllerName', renamed.diagnostics.map((d) => d.message).join('；'));
       return;
     }
     const plan = planNetworkSequence(renamed.value, id, program);
     if (!plan.ok) {
-      message(plan.diagnostics.map((d) => d.message).join('；'));
+      const diagnostic = plan.diagnostics[0];
+      if (diagnostic?.code === 'CONTROLLER_CONFLICT') {
+        issue(form, 'target', '无法保存。' + diagnostic.message);
+        return;
+      }
+      const index = diagnostic?.field.match(/\/steps\/(\d+)/)?.[1];
+      const row =
+        index === undefined
+          ? steps.rows().find((r) => diagnostic?.field === '/control/sequence/' + r.dataset.stepId)
+          : steps.rows()[Number(index)];
+      if (row) steps.activate(row);
+      message(
+        (row ? '第 ' + (steps.rows().indexOf(row) + 1) + ' 步 · ' : '') + (diagnostic?.message ?? '请检查动作配置。'),
+        true,
+      );
       return;
     }
-    await hooks.simulation.controllerAction('sequence-stop');
+    if (!dirty && saved) {
+      if (closeAfter) dialog.close();
+      else message('配置已应用，无需重复保存。');
+      return;
+    }
+    apply.setAttribute('disabled', '');
+    finish.setAttribute('disabled', '');
+    try {
+      await hooks.simulation.controllerAction('sequence-stop');
+    } finally {
+      apply.removeAttribute('disabled');
+      finish.removeAttribute('disabled');
+    }
+    if (opened !== generation || !dialog.open) return;
+    if (submitted !== version) {
+      message('输入已改变，请核对后重新应用。', true);
+      return;
+    }
     if (editor !== hooks.editor() || editor.revision !== revision || documentSession !== sessionId || !dialog.open) {
       message('工程已改变，请重新双击控制器载入配置。');
       return;
@@ -293,14 +344,17 @@ export function createNetworkControllers(hooks: Hooks) {
       return;
     }
     dirty = false;
-    message('配置已应用到工程；请保存工程文件。');
+    message(
+      program.steps.every((step) => !step.commands.length)
+        ? '已应用等待草稿，未接管元件。启动前请至少为一个动作配置指令。'
+        : '配置已应用到工程。请记得保存工程文件。',
+    );
+    if (closeAfter) dialog.close();
   }
   function percentFraction(row: Element): number | null {
-    const percent = numeric(row, 'displacement');
-    return percent === null ? null : percent / 100;
+    return readScaled(row, 'displacement', 100);
   }
   function render(): void {
-    $('saveController').textContent = dirty ? '保存配置 *' : '保存配置';
     if (dialog.open) {
       const e = hooks.editor(),
         c = e.document.design.components.find((c) => c.id === id);
@@ -313,106 +367,154 @@ export function createNetworkControllers(hooks: Hooks) {
         dialog.close();
         return;
       }
-      $('controllerTitle').textContent = c.label;
-      for (const option of form.querySelectorAll('option')) {
+      $('controllerTitle').textContent = c.label.trim() || id;
+      for (const option of form.querySelectorAll<HTMLOptionElement>(
+        '.controller-condition[data-kind="probe-pressure"] [data-field="source"] option',
+      )) {
         const probe = e.document.controlProbes?.find((p) => p.id === option.value);
-        if (probe) option.textContent = networkProbeName(e.document, probe);
+        if (probe && option.textContent !== networkProbeName(e.document, probe))
+          option.textContent = networkProbeName(e.document, probe);
       }
     }
     const views = hooks.simulation.invalidated ? [] : (hooks.simulation.runtime?.controllers ?? []);
     const status = { running: '运行中', paused: '已暂停', completed: '已完成', stopped: '已停止', failed: '故障' };
     if (dialog.open) {
+      const current = views.find((v) => v.componentId === id);
+      const running = views.some((v) => ['running', 'paused', 'failed'].includes(v.status));
+      $('stopControllers').hidden = !running;
+      $('controllerProgress').hidden = !views.length;
+      const progress = $('controllerProgress').querySelector('summary span');
+      const detail = current
+        ? status[current.status] + ' · 第 ' + current.cycle + '/' + current.cycles + ' 轮 · ' + current.stepName
+        : views.length + ' 个控制器';
+      if (progress && progress.textContent !== detail) progress.textContent = detail;
+      steps.markRunning(
+        current && ['running', 'paused'].includes(current.status)
+          ? hooks.editor().document.design.components.find((c) => c.id === id)?.controller?.steps[current.stepIndex]?.id
+          : undefined,
+      );
       const content =
         views
           .map((v) => {
             const owner = hooks.editor().document.design.components.find((c) => c.id === v.componentId),
               step = owner?.controller?.steps[v.stepIndex];
-            return `<p><strong>${esc(owner?.label ?? v.label)} · ${status[v.status]}</strong> 第 ${v.cycle}/${v.cycles} 轮 · 动作 ${v.stepIndex + 1}：${esc(v.stepName)} · ${v.elapsedS.toFixed(2)} s<br>${esc(step ? sequenceConditionText(step.until, hooks.editor().document) : v.condition)}<br>${esc(v.message)}</p>`;
+            return `<p><strong>${esc((owner?.label ?? v.label).trim() || v.componentId)} · ${status[v.status]}</strong> 第 ${v.cycle}/${v.cycles} 轮 · 动作 ${v.stepIndex + 1}：${esc(v.stepName)} · ${v.elapsedS.toFixed(2)} s<br>${esc(step ? sequenceConditionText(step.until, hooks.editor().document) : v.condition)}<br>${esc(v.message)}</p>`;
           })
           .join('') || '<p>控制器尚未启动。</p>';
       if ($('controllerRuntime').innerHTML !== content) $('controllerRuntime').innerHTML = content;
     }
     const summary = views
-      .map((v) => `${v.label}：${status[v.status]}，${v.stepName} (${v.cycle}/${v.cycles})`)
+      .map((v) => `${v.label.trim() || v.componentId}：${status[v.status]}，${v.stepName} (${v.cycle}/${v.cycles})`)
       .join('；');
     if ($('controllerSummary').textContent !== summary) $('controllerSummary').textContent = summary;
   }
+  function changeKind(row: HTMLElement, kind: string) {
+    const current = row.querySelector('.condition-fields');
+    if (!current) return;
+    const drafts = conditionDrafts.get(row) ?? new Map<string, Element>();
+    conditionDrafts.set(row, drafts);
+    drafts.set(row.dataset.kind ?? 'time', current);
+    let next = drafts.get(kind);
+    if (!next) {
+      next = document.createElement('div');
+      next.className = 'condition-fields';
+      next.innerHTML = conditionFields(hooks.editor().document, kind);
+    }
+    row.dataset.kind = kind;
+    current.replaceWith(next);
+  }
+  function duplicate(row: HTMLElement) {
+    const copy = row.cloneNode(true);
+    if (!(copy instanceof HTMLElement)) return;
+    const stepId = crypto.randomUUID();
+    copy.dataset.stepId = stepId;
+    for (const input of copy.querySelectorAll<HTMLInputElement>('input[type=radio]')) input.name = 'valve-' + stepId;
+    const selects = row.querySelectorAll('select');
+    copy.querySelectorAll('select').forEach((el, i) => {
+      const src = selects[i];
+      if (src) el.value = src.value;
+    });
+    const old = row.querySelector('[data-command-field]'),
+      box = copy.querySelector('[data-command-field]');
+    if (old && box) byAction.set(box, new Map(byAction.get(old)));
+    const input = copy.querySelector<HTMLInputElement>('[data-field="name"] input');
+    if (input) input.value = (input.value || '新动作').slice(0, 75) + ' 副本';
+    row.after(copy);
+    steps.sync(copy);
+    input?.select();
+  }
   function setup(): void {
-    $('closeController').addEventListener('click', () => dialog.close());
-    $('saveController').addEventListener('click', () => {
-      void save();
+    for (const name of ['closeController', 'cancelController']) $(name).addEventListener('click', () => dialog.close());
+    $('saveController').addEventListener('click', () => void save());
+    $('finishController').addEventListener('click', () => void save(true));
+    $('stopControllers').addEventListener('click', () => void hooks.simulation.controllerAction('sequence-stop'));
+    form.addEventListener('controller-order', (event) => {
+      if (event.target instanceof HTMLElement) {
+        steps.reordered(event.target);
+        markDirty();
+      }
     });
-    $('stopControllers').addEventListener('click', () => {
-      void hooks.simulation.controllerAction('sequence-stop');
-    });
-    form.addEventListener('input', () => {
-      dirty = true;
+    form.addEventListener('input', (event) => {
+      markDirty();
+      if (!(event.target instanceof HTMLInputElement)) return;
+      const row = event.target.closest<HTMLElement>('.controller-action');
+      if (row) steps.refresh(row);
+      steps.timing();
     });
     form.addEventListener('change', (event) => {
-      dirty = true;
       const target = event.target;
       if (!(target instanceof HTMLSelectElement)) return;
-      if (target.closest('[data-field="target"]')) {
-        for (const field of form.querySelectorAll('[data-command-field]')) field.innerHTML = commandField();
+      if (target.closest('[data-field=target]')) {
+        switchTarget(target.value);
+        return;
       }
-      const row = target.closest('.controller-condition');
-      if (row && target.closest('[data-field="kind"]')) {
-        const kind = target.value;
-        const holder = document.createElement('div');
-        holder.innerHTML = conditionRow(
-          kind === 'pressure-switch'
-            ? { kind, componentId: '', contact: 'closed', holdS: 0.02 }
-            : kind === 'probe-pressure'
-              ? {
-                  kind,
-                  probeId: hooks.editor().document.controlProbes?.[0]?.id ?? '',
-                  comparison: 'gte',
-                  thresholdPa: 0,
-                  holdS: 0.02,
-                }
-              : kind === 'position'
-                ? { kind, componentId: '', comparison: 'gte', thresholdM: 0, holdS: 0.02 }
-                : kind === 'flow'
-                  ? { kind, componentId: '', portId: '', comparison: 'gte', thresholdM3PerS: 0, holdS: 0.02 }
-                  : kind === 'pressure'
-                    ? { kind, componentId: '', portId: '', comparison: 'gte', thresholdPa: 0, holdS: 0.02 }
-                    : { kind: 'time', durationS: 1 },
-        );
-        const replacement = holder.firstElementChild;
-        if (replacement) {
-          const value = replacement.querySelector('[data-field="value"] input');
-          if (kind !== 'time' && value instanceof HTMLInputElement) value.value = '';
-          row.replaceWith(replacement);
-        }
+      const condition = target.closest<HTMLElement>('.controller-condition');
+      if (condition && target.closest('[data-field=kind]')) changeKind(condition, target.value);
+      if (condition && target.closest('[data-field=source]')) {
+        const c = hooks.editor().document.design.components.find((c) => c.id === target.value);
+        const port = condition.querySelector('[data-field=port]');
+        if (port) port.innerHTML = select(portChoices(c), '');
       }
-      if (row && target.closest('[data-field="source"]')) {
-        const c = hooks.editor().document.design.components.find((c) => c.id === target.value),
-          port = row.querySelector('[data-field="port"]');
-        if (port)
-          port.innerHTML = select(
-            networkDefinition(c?.definition.id ?? '', c?.definition.version ?? 0)
-              ?.ports.filter((p) => p.domain === 'hydraulic')
-              .map((p) => ({ value: p.id, label: p.id })) ?? [],
-            '',
-          );
-      }
+      const row = target.closest<HTMLElement>('.controller-action');
+      if (row) steps.refresh(row);
+      steps.timing();
     });
     form.addEventListener('click', (event) => {
-      if (!(event.target instanceof HTMLElement)) return;
+      if (!(event.target instanceof Element)) return;
       const b = event.target.closest('button');
-      if (!b) return;
-      dirty = true;
-      const row = b.closest('.controller-action');
-      if (b.id === 'addControllerAction' && form.querySelectorAll('.controller-action').length < 50)
-        $('controllerActions').insertAdjacentHTML('beforeend', actionRow());
-      if (b.hasAttribute('data-remove-action')) row?.remove();
-      if (b.hasAttribute('data-up-action') && row?.previousElementSibling)
-        row.parentElement?.insertBefore(row, row.previousElementSibling);
-      if (b.hasAttribute('data-down-action') && row?.nextElementSibling)
-        row.parentElement?.insertBefore(row.nextElementSibling, row);
-      if (b.hasAttribute('data-remove-condition')) b.closest('.controller-condition')?.remove();
-      if (b.hasAttribute('data-add-condition') && row && row.querySelectorAll('.controller-condition').length < 8)
-        row.querySelector('.controller-conditions')?.insertAdjacentHTML('beforeend', conditionRow());
+      if (!b || b.matches('.controller-step')) return;
+      const row = b.closest<HTMLElement>('.controller-action');
+      markDirty();
+      if (b.id === 'addControllerAction' && area.childElementCount < 50) {
+        area.insertAdjacentHTML('beforeend', actionRow(hooks.editor().document, targetComponent()));
+        const next = area.lastElementChild;
+        if (next instanceof HTMLElement) {
+          steps.sync(next);
+          next.querySelector<HTMLInputElement>('[data-field=name] input')?.select();
+        }
+      }
+      if (!row) return;
+      if (b.hasAttribute('data-copy-action') && area.childElementCount < 50) {
+        duplicate(row);
+        return;
+      }
+      if (b.hasAttribute('data-remove-action') && area.childElementCount > 1) {
+        const next = row.nextElementSibling ?? row.previousElementSibling;
+        row.remove();
+        if (next instanceof HTMLElement) steps.sync(next);
+        return;
+      }
+      if (b.hasAttribute('data-up-action') && row.previousElementSibling)
+        area.insertBefore(row, row.previousElementSibling);
+      if (b.hasAttribute('data-down-action') && row.nextElementSibling) area.insertBefore(row.nextElementSibling, row);
+      const conditions = row.querySelector('.controller-conditions');
+      if (conditions && b.hasAttribute('data-remove-condition') && conditions.childElementCount > 1)
+        b.closest('.controller-condition')?.remove();
+      if (conditions && b.hasAttribute('data-add-condition') && conditions.childElementCount < 8) {
+        conditions.insertAdjacentHTML('beforeend', conditionRow(hooks.editor().document));
+        conditions.lastElementChild?.querySelector('select')?.focus();
+      }
+      steps.sync(row);
     });
   }
   return { open, render, setup };

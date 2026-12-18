@@ -338,7 +338,7 @@ export function createToolFileDialogs(hooks: Hooks) {
           if (action.mode === 'new') await hooks.files.fresh(transition);
           else if (action.mode === 'restore' && recovery?.ok)
             await hooks.files.restoreRecovery(recovery.value, transition);
-          else await hooks.files.open('interactive', transition, action.mode === 'import');
+          else await hooks.files.open(transition, action.mode === 'import');
         });
       })()
         .catch(() => owner.complete(id, failure()))

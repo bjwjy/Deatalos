@@ -24,6 +24,7 @@ import {
 } from '@hyd/application';
 import { ContractReader, checkJson, networkObjectDisplayName } from '@hyd/domain';
 import { element, escapeHtml as esc } from './network-dom.mjs';
+import { createCurveViews, curveHistoryLimit } from './network-curve-views.mjs';
 import type { NetworkExportDefaults } from './network-app-settings.mjs';
 import {
   curveFigureSvg,
@@ -115,12 +116,39 @@ function parsePreview(raw: unknown, snapshotId: string): Preview | string {
   });
   return result.ok ? result.value : result.diagnostics.map((d) => d.message).join('；');
 }
+// Trim numeric noise in generated bounds only. Retain the exact endpoint until an edit,
+// otherwise an inclusive range could silently lose its first or last sample.
+function timeField(id: 'from' | 'to') {
+  const field = input(id);
+  let original: string | undefined;
+  field.addEventListener('input', () => {
+    original = undefined;
+    field.removeAttribute('title');
+  });
+  return {
+    set(raw: string) {
+      const clean = raw && String(Number(Number(raw).toPrecision(12)));
+      const shorten = clean.length + 3 < raw.length;
+      original = shorten ? raw : undefined;
+      field.value = shorten ? clean : raw;
+      if (shorten) field.title = raw + ' s';
+      else field.removeAttribute('title');
+    },
+    text: () => original ?? field.value,
+    seconds: () => (original === undefined ? field.valueAsNumber : Number(original)),
+  };
+}
 export function createNetworkCurveTools(hooks: Hooks) {
+  const startTime = timeField('from'),
+    endTime = timeField('to');
   const control = element('curveTools');
   if (!(control instanceof HTMLDialogElement)) throw new Error('Curve dialog missing');
   const dialog = control;
   const chart = element('curve-preview');
   const sources = new Map<string, NetworkExportCapture>();
+  const views = createCurveViews();
+  // The select already points to the new quantity when a change event fires.
+  let selectedTarget: CurveRequest['target'] | undefined;
   type Inspection = NonNullable<CurveFigureOptions['hover']>;
   let hover: Inspection | undefined;
   let comparisonKeys: CurveRequest['keys'] = [];
@@ -181,12 +209,13 @@ export function createNetworkCurveTools(hooks: Hooks) {
   }
   function hideHover() {
     hover = undefined;
-    element('curveInspectionReadout').textContent = '在绘图区移动鼠标读数，点击固定或取消。';
+    element('curveInspectionReadout').textContent = '';
     element('curve-hover').hidden = true;
   }
   function invalidate(message = '设置已改变，正在自动更新…') {
     stop();
     preview = null;
+    element('curve-summary').textContent = '';
     drawnViewport = undefined;
     element('curve-preview').textContent = '';
     enableSave(false);
@@ -206,10 +235,12 @@ export function createNetworkCurveTools(hooks: Hooks) {
     stop();
     setLoading(false);
     capture = null;
+    selectedTarget = undefined;
     loaded = null;
     owner = null;
     preview = null;
     keys = [];
+    renderKeys();
     comparisonKeys = [];
     comparison = undefined;
     drawnViewport = undefined;
@@ -224,6 +255,7 @@ export function createNetworkCurveTools(hooks: Hooks) {
       status('文件正在保存，请先完成或取消文件选择。');
       return;
     }
+    rememberView();
     releaseView();
     dialog.close();
   }
@@ -268,7 +300,8 @@ export function createNetworkCurveTools(hooks: Hooks) {
     const problem = planComparison();
     renderLegend();
     draw();
-    status(problem || result.summary);
+    element('curve-summary').textContent = result.summary;
+    status(problem);
     enableSave(true);
     renderPoints();
   }
@@ -396,8 +429,8 @@ export function createNetworkCurveTools(hooks: Hooks) {
     if (!q) return null;
     return {
       target: { objectKind: q.objectKind, objectId: q.objectId, field: q.field },
-      fromS: input('from').valueAsNumber,
-      toS: input('to').valueAsNumber,
+      fromS: startTime.seconds(),
+      toS: endTime.seconds(),
       maximumPoints: input('maximum').valueAsNumber,
       relativeTolerance: input('tolerance').valueAsNumber / 100,
       samplesPerFile: input('perFile').valueAsNumber,
@@ -407,9 +440,55 @@ export function createNetworkCurveTools(hooks: Hooks) {
   }
   function renderLegend(): void {
     const legend = element('curveCompareLegend');
+    legend.toggleAttribute('data-single-record', !!capture && !comparison);
     const names = capture ? [label(select('sourceChoice').value)] : loaded ? ['导入的曲线数据'] : [];
     if (comparison) names.push(label(select('comparisonChoice').value));
     legend.innerHTML = names.map((name, index) => `<span><i data-series="${index}"></i>${esc(name)}</span>`).join('');
+  }
+  function rememberView(): void {
+    if (!capture || !selectedTarget || !current()) return;
+    views.remember(capture, selectedTarget, keys, {
+      title: input('title').value,
+      paper: select('paper').value,
+      explanation: input('explanation').checked,
+      from: startTime.text(),
+      to: endTime.text(),
+      maximum: input('maximum').value,
+      tolerance: input('tolerance').value,
+      perFile: input('perFile').value,
+      exportScope: select('scope').value,
+      viewport: scope,
+      recentSeconds: recentViewSeconds,
+    });
+  }
+  function restoreComparison(): void {
+    const overlay = sources.get(select('comparisonChoice').value);
+    comparison = undefined;
+    comparisonKeys = overlay && selectedTarget ? views.restore(overlay, selectedTarget).keys : [];
+  }
+  function restoreView(): void {
+    if (!capture) return;
+    selectedTarget = request()?.target;
+    const saved = selectedTarget && views.restore(capture, selectedTarget);
+    const settings = saved?.display;
+    keys = saved?.keys ?? [];
+    scope = settings?.viewport;
+    recentViewSeconds = settings ? settings.recentSeconds : hooks.initialRangeSeconds();
+    input('title').value = settings?.title ?? select('quantity').selectedOptions[0]?.textContent ?? '';
+    select('paper').value = settings?.paper ?? 'A4';
+    input('explanation').checked = settings?.explanation ?? false;
+    startTime.set(settings?.from ?? String(capture.samples[0]?.identity.timeS));
+    endTime.set(settings?.to ?? String(capture.samples.at(-1)?.identity.timeS));
+    input('maximum').max = String(networkRecordMaximum);
+    input('maximum').value = settings?.maximum ?? String(Math.max(legacyNetworkRecordCapacity, capture.samples.length));
+    input('tolerance').value = settings?.tolerance ?? '0.5';
+    input('perFile').value =
+      settings?.perFile ?? (capture.samples.length > legacyNetworkRecordCapacity ? '1000' : '200');
+    select('scope').value = settings?.exportScope ?? 'curve';
+    drawnViewport = undefined;
+    chart.textContent = '';
+    restoreComparison();
+    renderKeys();
   }
   function planComparison(): string {
     comparison = undefined;
@@ -421,12 +500,17 @@ export function createNetworkCurveTools(hooks: Hooks) {
     const primaryStart = capture?.samples[0]?.identity.timeS;
     const primaryEnd = capture?.samples.at(-1)?.identity.timeS;
     const full = req.fromS === primaryStart && req.toS === primaryEnd;
+    const fromS = full ? first.identity.timeS : Math.max(req.fromS, first.identity.timeS);
+    const toS = full ? last.identity.timeS : Math.min(req.toS, last.identity.timeS);
     const candidate = planNetworkCurve(source, {
       ...req,
-      fromS: full ? first.identity.timeS : Math.max(req.fromS, first.identity.timeS),
-      toS: full ? last.identity.timeS : Math.min(req.toS, last.identity.timeS),
+      fromS,
+      toS,
       scope: 'curve',
-      keys: comparisonKeys,
+      keys: comparisonKeys.filter((key) => {
+        const time = source.samples[key.sampleIndex]?.identity.timeS;
+        return time !== undefined && time >= fromS && time <= toS;
+      }),
     });
     if (!candidate.ok || candidate.value.unit !== preview.plot.unit) {
       select('comparisonChoice').value = '';
@@ -461,11 +545,8 @@ export function createNetworkCurveTools(hooks: Hooks) {
       return;
     }
     capture = result;
-    scope = undefined;
     loaded = null;
-    keys = [];
-    comparisonKeys = [];
-    comparison = undefined;
+    preferred ??= views.preferred(result);
     const quantities = select('quantity');
     quantities.replaceChildren(
       ...result.view.quantities.map(
@@ -486,13 +567,7 @@ export function createNetworkCurveTools(hooks: Hooks) {
     quick.replaceChildren(...[...quantities.options].map((option) => new Option(option.text, option.value)));
     quick.value = quantities.value;
     quick.disabled = !quick.options.length;
-    input('from').value = String(first.identity.timeS);
-    input('to').value = String(last.identity.timeS);
-    input('maximum').max = String(networkRecordMaximum);
-    input('maximum').value = String(Math.max(legacyNetworkRecordCapacity, result.samples.length));
-    input('tolerance').value = '0.5';
-    input('perFile').value = result.samples.length > legacyNetworkRecordCapacity ? '1000' : '200';
-    input('title').value = quantities.selectedOptions[0]?.textContent ?? '';
+    restoreView();
     for (const id of ['maximum', 'tolerance', 'perFile']) input(id).disabled = false;
     const initialNote = result.record.samplesTruncated
       ? ` 已达到容量，较早的 ${result.record.samplesDropped} 个样本已滚动丢弃。「适合全部」仅覆盖现存时段。`
@@ -500,10 +575,9 @@ export function createNetworkCurveTools(hooks: Hooks) {
         ? ' 这份记录未包含 0 秒样本。'
         : '';
     element('curve-source').textContent =
-      `${label(select('sourceChoice').value)} · 已保留 ${result.samples.length} / ${result.record.capacity} 个样本；此窗口冻结该批数据。${initialNote}`;
+      `${label(select('sourceChoice').value)} · 已保留 ${result.samples.length} / ${result.record.capacity} 个样本。${initialNote}`;
     element('curve-source-details').textContent =
       `快照 ${result.snapshotId}；运行 ${result.view.point.identity.simulationSessionId}；${first.identity.timeS}–${last.identity.timeS} s`;
-    renderKeys();
     renderLegend();
   }
   function activeCurve(): OfflineCurve | null {
@@ -520,8 +594,8 @@ export function createNetworkCurveTools(hooks: Hooks) {
         ...curve.state,
         title: f.value.title,
         paper: f.value.paper,
-        fromS: input('from').valueAsNumber,
-        toS: input('to').valueAsNumber,
+        fromS: startTime.seconds(),
+        toS: endTime.seconds(),
         keys,
       },
     });
@@ -595,7 +669,7 @@ export function createNetworkCurveTools(hooks: Hooks) {
         plot: { samples, label: curve.label, unit: curve.unit, metadata: curve.metadata },
         indices: samples.map((p) => p.index),
         figure: f.value,
-        summary: `已导入曲线，显示${samples.length}个实际样本；可选择PDF、CSV或另存数据文件。`,
+        summary: `当前范围 · ${samples.length} 个样本`,
       });
       return;
     }
@@ -720,9 +794,19 @@ export function createNetworkCurveTools(hooks: Hooks) {
   async function read() {
     if (saving) return;
     show();
+    views.select(hooks.editor().documentSessionId, hooks.editor().physicsRevision);
+    rememberView();
     stop();
     setLoading(true);
     capture = null;
+    selectedTarget = undefined;
+    keys = [];
+    renderKeys();
+    select('quantity').replaceChildren();
+    input('title').value = '';
+    element('curve-source').textContent = '';
+    element('curve-summary').textContent = '';
+    element('curve-source-details').textContent = '';
     loaded = null;
     preview = null;
     comparison = undefined;
@@ -757,11 +841,12 @@ export function createNetworkCurveTools(hooks: Hooks) {
       for (const record of history) {
         const id = record.view.point.identity.simulationSessionId;
         if (id === result?.view.point.identity.simulationSessionId || sources.has(id)) continue;
-        if (count++ >= 2) break;
+        if (count++ >= curveHistoryLimit) break;
         sources.set(id, record);
       }
       sourceChoices(result?.selection === 'history' ? result.view.point.identity.simulationSessionId : 'current');
       const chosen = sources.get(select('sourceChoice').value);
+      if (saved.status === 'fulfilled' && live.status === 'fulfilled') views.retain(sources.values());
       if (!chosen) {
         status(
           saved.status === 'rejected'
@@ -788,8 +873,8 @@ export function createNetworkCurveTools(hooks: Hooks) {
     input('title').value = curve.state.title;
     select('paper').value = curve.state.paper;
     input('explanation').checked = loaded?.explanations[index()] === true;
-    input('from').value = String(curve.state.fromS);
-    input('to').value = String(curve.state.toS);
+    startTime.set(String(curve.state.fromS));
+    endTime.set(String(curve.state.toS));
     for (const id of ['maximum', 'tolerance', 'perFile']) input(id).disabled = true;
     renderKeys();
     apply();
@@ -819,6 +904,10 @@ export function createNetworkCurveTools(hooks: Hooks) {
         status(parsed.diagnostics.map((d) => d.message).join('；'));
         return;
       }
+      rememberView();
+      selectedTarget = undefined;
+      recentViewSeconds = hooks.initialRangeSeconds();
+      select('scope').value = 'curve';
       loaded = parsed.value;
       capture = null;
       comparison = undefined;
@@ -832,8 +921,7 @@ export function createNetworkCurveTools(hooks: Hooks) {
       const quick = select('quickQuantity');
       quick.replaceChildren(...[...select('quantity').options].map((option) => new Option(option.text, option.value)));
       quick.value = '0';
-      element('curve-source').textContent =
-        `已导入 ${file.name} · ${loaded.curves.length}条曲线；未改动当前工程或运行。`;
+      element('curve-source').textContent = `已导入 ${file.name} · ${loaded.curves.length} 条曲线`;
       element('curve-source-details').textContent =
         `来源 ${loaded.snapshotId}；${loaded.identityLevel === 'sample' ? '含逐样本运行身份' : '旧单曲线文件仅保留原头部来源，未补造控制身份'}`;
       setLoading(false);
@@ -1057,6 +1145,7 @@ export function createNetworkCurveTools(hooks: Hooks) {
     renderKeys();
     if (series === 0) apply();
     else {
+      if (comparison && selectedTarget) views.remember(comparison.source, selectedTarget, comparisonKeys);
       const problem = planComparison();
       if (problem) status(problem);
       renderLegend();
@@ -1118,7 +1207,7 @@ export function createNetworkCurveTools(hooks: Hooks) {
           Number(selected.timeS.toPrecision(8)) + ' s',
           label(select(selected.mark.series === 0 ? 'sourceChoice' : 'comparisonChoice').value),
         ].join(' · ')
-      : '在绘图区移动鼠标读数，点击固定或取消。';
+      : '';
     if (!hoverFrame)
       hoverFrame = requestAnimationFrame(() => {
         hoverFrame = 0;
@@ -1235,6 +1324,7 @@ export function createNetworkCurveTools(hooks: Hooks) {
     if (saving || loading || !current()) return;
     const selected = sources.get(select('sourceChoice').value);
     if (!selected) return;
+    rememberView();
     const target = request()?.target;
     sourceChoices(select('sourceChoice').value, select('comparisonChoice').value);
     hideHover();
@@ -1244,9 +1334,9 @@ export function createNetworkCurveTools(hooks: Hooks) {
   select('comparisonChoice').addEventListener('change', () => {
     if (saving || loading || !current() || !preview) return;
     hideHover();
-    comparisonKeys = [];
+    restoreComparison();
     const problem = planComparison();
-    status(problem || preview.summary);
+    status(problem);
     renderLegend();
     draw();
   });
@@ -1279,10 +1369,10 @@ export function createNetworkCurveTools(hooks: Hooks) {
     scope = undefined;
     recentViewSeconds = null;
     hideHover();
-    if (input('from').valueAsNumber === first && input('to').valueAsNumber === last) draw();
+    if (startTime.seconds() === first && endTime.seconds() === last) draw();
     else {
-      input('from').value = String(first);
-      input('to').value = String(last);
+      startTime.set(String(first));
+      endTime.set(String(last));
       apply();
     }
   });
@@ -1301,11 +1391,8 @@ export function createNetworkCurveTools(hooks: Hooks) {
       loadSelected();
       return;
     }
-    keys = [];
-    comparisonKeys = [];
-    scope = undefined;
-    input('title').value = select('quantity').selectedOptions[0]?.textContent ?? '';
-    renderKeys();
+    rememberView();
+    restoreView();
     apply();
   });
   element('curve-settings').addEventListener('input', (event) => {
@@ -1340,7 +1427,10 @@ export function createNetworkCurveTools(hooks: Hooks) {
   button('addKey').addEventListener('click', () => toggle(Number(select('point').value)));
   return {
     importFile,
+    openForShoot: read,
+    closeForShoot: close,
     invalidateIfChanged() {
+      views.select(hooks.editor().documentSessionId, hooks.editor().physicsRevision);
       if (dialog.open && owner && !current()) {
         releaseView();
         dialog.close();

@@ -59,7 +59,7 @@ export function setupTailTrim(
     s.previous = p;
     if (!s.dragged && Math.hypot(event.clientX - s.startX, event.clientY - s.startY) < 6) return;
     s.dragged = true;
-    if (target === s.target && (!target || board.querySelector('.trim-preview'))) return;
+    if (target === s.target && (!target || board.querySelector('.trim-preview, [data-trim-path]'))) return;
     s.target = target;
     paint(target);
   }
@@ -69,11 +69,13 @@ export function setupTailTrim(
   function paint(target: TrimTarget | undefined | null) {
     clearPreview();
     if (!target) return;
-    for (const item of target.selection) {
-      board
-        .querySelectorAll('[data-' + item.kind + '="' + CSS.escape(item.id) + '"]')
-        .forEach((el) => el.classList.add('trim-preview'));
-    }
+    const selected = new Set(target.selection.map((item) => item.kind + ':' + item.id));
+    board.querySelectorAll('[data-node], [data-connection]').forEach((el) => {
+      const node = el.getAttribute('data-node'),
+        connection = el.getAttribute('data-connection');
+      if ((node && selected.has('node:' + node)) || (connection && selected.has('connection:' + connection)))
+        el.classList.add('trim-preview');
+    });
     if (target.preview?.length) {
       const path = document.createElementNS('http://www.w3.org/2000/svg', 'path');
       path.dataset.trimPath = '';

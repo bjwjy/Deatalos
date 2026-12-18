@@ -233,6 +233,10 @@ export class NetworkSimulation {
       ),
     };
   }
+  /** Accepted trajectory point before any same-tick control acknowledgement. */
+  get latestSample(): NetworkSnapshot | null {
+    return this.#samples.at(-1) ?? null;
+  }
   snapshot(includeRecords = true) {
     const point = this.#point;
     const diagnostics =

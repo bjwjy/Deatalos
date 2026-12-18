@@ -82,10 +82,16 @@
   z-index: 100;
   pointer-events: none;
 }
+/* Native caption buttons sit above the DOM, including the modal top layer. */
+dialog {
+  --dialog-titlebar: calc(env(titlebar-area-y, 0px) + env(titlebar-area-height, 0px));
+  --dialog-room: calc(100dvh - var(--dialog-titlebar) - 16px);
+  top: var(--dialog-titlebar);
+}
 .v13-dialog {
   width: min(820px, calc(100vw - 48px));
   max-width: none;
-  max-height: calc(100dvh - 48px);
+  max-height: min(calc(100dvh - 48px), var(--dialog-room));
   padding: 0;
   border: 1px solid #ffffffa3;
   border-radius: 19px;
@@ -854,7 +860,7 @@
 @media (max-width: 720px) {
   .v13-dialog {
     width: calc(100vw - 24px);
-    max-height: calc(100dvh - 24px);
+    max-height: min(calc(100dvh - 24px), var(--dialog-room));
     border-radius: 15px;
   }
   .v13-dialog-body {
@@ -881,6 +887,16 @@
   .dialog-context-tag {
     display: none !important;
   }
+}
+#dutyTools .b3-tabs button:enabled:is(:hover, :active) {
+  background: var(--theme-hover, var(--dialog-line));
+  color: var(--dialog-ink);
+  border-color: transparent;
+  box-shadow: none;
+}
+#dutyTools .b3-tabs button[aria-selected='true']:enabled:is(:hover, :active) {
+  background: var(--theme-active, transparent);
+  color: var(--theme-active-ink, var(--dialog-ink));
 }
 @media (prefers-reduced-motion: reduce) {
   .v13-dialog *,
@@ -2395,9 +2411,66 @@
 
 /* V1.4 calculation workflow: stable frame and view-only navigation. */
 .v13-dialog.calculation-workflow {
+  --duty-accent: var(--theme-panel-ink, var(--dialog-primary));
+  --duty-marker: var(--duty-accent);
+  --duty-selection: color-mix(in srgb, var(--duty-marker) 10%, var(--dialog-paper));
+  --dialog-muted: #5d636b;
+  --phase-width: clamp(150px, 16vw, 202px);
+  --phase-gap: clamp(16px, 2vw, 28px);
   width: min(1240px, calc(100vw - 48px));
   height: min(840px, calc(100dvh - 48px));
-  max-height: calc(100dvh - 48px);
+}
+[data-palette='coral'] .v13-dialog.calculation-workflow {
+  --duty-marker: var(--theme-active);
+  --dialog-muted: #bfc1ca;
+}
+#dutyTools .v13-dialog-header {
+  padding-block: 10px;
+  min-height: 54px;
+}
+#dutyTools #dutyForm {
+  padding: 14px 22px 0;
+}
+#dutyTools .b3-tabs {
+  margin-bottom: 14px;
+}
+@media (max-height: 700px) {
+  #dutyTools #dutyForm {
+    padding-top: 10px;
+  }
+  #dutyTools .b3-tabs {
+    margin-bottom: 10px;
+  }
+  #dutyTools .calculation-demand .calculation-conditions {
+    margin-top: 10px;
+  }
+}
+#dutyTools .b3-tabs button[aria-selected='true'] {
+  color: var(--theme-active-ink, var(--dialog-ink));
+  font-weight: 650;
+}
+#dutyTools :is(button, input, select, summary):focus-visible {
+  outline: 2px solid var(--duty-accent);
+  outline-offset: -2px;
+}
+#dutyTools button.primary:enabled:hover {
+  border-color: transparent;
+  box-shadow: 0 2px 6px #0000001a;
+}
+#dutyTools button.primary:enabled:active {
+  box-shadow: inset 0 2px 4px #00000026;
+}
+#dutyTools button.primary:focus-visible {
+  outline-color: var(--theme-primary-ink, var(--dialog-paper));
+  outline-offset: -4px;
+}
+#dutyTools .calculation-intro {
+  background: var(--dialog-soft);
+  color: var(--dialog-ink);
+  border: 1px solid var(--dialog-line);
+  padding: 10px 14px;
+  border-radius: 9px;
+  margin: 0 0 16px;
 }
 .calculation-workflow .dialog-body {
   flex: 1;
@@ -2429,26 +2502,73 @@
 }
 .calculation-phase-layout {
   display: grid;
-  grid-template-columns: 180px minmax(0, 1fr);
-  gap: 20px;
+  grid-template-columns: var(--phase-width) minmax(0, 1fr);
+  gap: var(--phase-gap);
   align-items: start;
 }
 .calculation-phase-sidebar {
   display: grid;
-  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
   position: sticky;
-  top: 0;
+  top: 2px;
+  padding-inline-end: 14px;
+  border-inline-end: 1px solid var(--dialog-line);
+}
+.phase-list-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  font-weight: 650;
+}
+.phase-list-heading span {
+  color: var(--dialog-muted);
+  font-size: 11px;
+  font-weight: 400;
 }
 .calculation-phase-navigation {
   display: grid;
-  gap: 8px;
+  grid-template-columns: minmax(0, 1fr);
+  max-height: min(42vh, 410px);
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  gap: 4px;
+}
+#dutyTools .calculation-phase-navigation button {
+  user-select: none;
+  touch-action: none;
+}
+#dutyTools .phase-sorting button {
+  cursor: grabbing;
+  transition: none;
+}
+#dutyTools .calculation-phase-navigation.phase-sorting button.phase-held {
+  color: transparent;
+  background: var(--dialog-soft);
+  box-shadow: none;
+  outline: none;
+  border: 1px dashed var(--duty-accent);
+}
+#dutyTools .phase-floating {
+  position: absolute;
+  z-index: 20;
+  inset: 0 auto auto 0;
+  pointer-events: none;
+  background: var(--dialog-paper);
+  color: var(--duty-accent);
+  border: 1px solid var(--duty-accent);
+  border-radius: 9px;
+  padding: 9px 12px;
+  box-shadow: 0 5px 16px #13232630;
+  font-weight: 600;
+  overflow-wrap: anywhere;
 }
 .calculation-workflow .calculation-phase-heading {
   display: flex;
   align-items: end;
   flex-wrap: wrap;
-  gap: 16px;
-  margin-bottom: 12px;
+  gap: 12px;
+  margin-bottom: 0;
 }
 .calculation-workflow .calculation-phase-heading > label:first-child {
   flex: 1 1 180px;
@@ -2465,33 +2585,144 @@
   margin: 8px 0 16px;
   color: var(--dialog-ink);
 }
-.calculation-workflow .calculation-phase-navigation button {
+#dutyTools .calculation-phase-navigation button {
   width: 100%;
+  justify-content: flex-start;
   text-align: left;
+  padding: 8px 12px;
   white-space: normal;
+  overflow-wrap: anywhere;
   height: auto;
-  min-height: 44px;
+  min-height: 38px;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
 }
-.calculation-phase-navigation [aria-current='true'] {
+#dutyTools .calculation-phase-navigation button:hover {
   background: var(--dialog-soft);
-  border-color: var(--dialog-primary);
-  font-weight: 600;
 }
-.calculation-workflow .calculation-phase {
-  margin: 0 0 16px;
-  padding: 18px;
+#dutyTools .calculation-phase-navigation button[aria-current='true'] {
+  color: var(--duty-accent);
+  background: var(--duty-selection);
+  box-shadow: inset 3px 0 var(--duty-marker);
+  font-weight: 650;
+}
+#dutyTools #basicAddPhase {
+  color: var(--duty-accent);
+  border-style: dashed;
+}
+#dutyTools .calculation-phase {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: 0;
+  padding: 2px;
+  border: 0;
+  gap: 12px 16px;
   min-width: 0;
 }
+#dutyTools .calculation-phase > legend {
+  position: absolute;
+  clip-path: inset(50%);
+}
+#dutyTools .calculation-phase > :not(legend) {
+  grid-column: 1/-1;
+  min-width: 0;
+}
+#dutyTools .calculation-phase > :is(div:has(> [data-service-fields]:empty), label:has(> [data-duty-valve])) {
+  grid-column: auto;
+  align-self: end;
+}
+#dutyTools .calculation-phase > label:has(> [data-duty-valve])::before {
+  content: '阀位';
+}
+#dutyTools .calculation-phase > label:has(> [data-duty-valve]),
+#dutyTools .calculation-phase > div:has(> [data-service-fields]) > label {
+  margin: 0;
+}
+#dutyTools .calculation-phase > div:has(> [data-service-fields]:not(:empty)) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 20px;
+}
+#dutyTools [data-service-fields]:not(:empty),
+#dutyTools [data-service-fields] > div {
+  display: contents;
+}
+#dutyTools [data-service-fields] > div > label {
+  grid-column: 2;
+  grid-row: 1;
+  margin: 0;
+}
+#dutyTools [data-service-fields] > div > :is(p, div) {
+  grid-column: 1/-1;
+}
+#dutyTools [data-service-fields] > div > p {
+  margin: 0;
+  color: var(--dialog-muted);
+  font-size: 12px;
+}
+#dutyTools .calculation-demand label {
+  gap: 7px;
+  font-size: 12px;
+  line-height: 18px;
+}
+#dutyTools .calculation-demand label:has(> input[type='checkbox']) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  cursor: pointer;
+}
+#dutyTools .calculation-demand input[type='checkbox'] {
+  accent-color: var(--duty-accent);
+  margin: 0;
+}
+#dutyTools .calculation-demand :is(select, input:not([type='checkbox'], [type='radio'])) {
+  margin: 0;
+  min-width: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
 .v13-dialog.calculation-workflow [data-duty-action] {
-  padding: 16px 20px;
-  margin: 16px 0;
+  padding: 14px 16px;
+  margin: 2px 0 0;
   border: 1px solid var(--dialog-line);
   border-radius: 10px;
 }
-.calculation-workflow [data-duty-action] > label {
-  gap: 8px;
+#dutyTools [data-duty-action] > label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--dialog-ink);
+  overflow-wrap: anywhere;
+}
+#dutyTools [data-action-fields] {
+  margin-top: 12px;
+  gap: 12px 16px;
+  align-items: end;
+}
+#dutyTools :is([data-action-fields], [id$='PumpFields'], .calculation-condition-grid) label {
+  margin-bottom: 0;
+}
+#dutyTools :is([id$='PumpFields'], .calculation-condition-grid) {
+  align-items: end;
+}
+#dutyTools .calculation-field > span:first-child {
+  display: flex;
   align-items: center;
-  margin: 0 0 16px;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-height: 24px;
+}
+[data-palette='coral'] #dutyTools .calculation-demand [data-field-error] {
+  color: #ffaba2;
+}
+@media (min-width: 801px) {
+  #dutyTools [data-action-fields]:not(:has(> label:nth-of-type(4))) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  #dutyTools [data-action-fields] > label:has(> select) {
+    grid-column: auto;
+  }
 }
 .calculation-workflow label:has(> input:not([type='checkbox'], [type='radio'])),
 .calculation-workflow label:has(> select) {
@@ -2510,11 +2741,11 @@
   margin-bottom: 0;
 }
 .calculation-workflow .calculation-action-conditions {
-  margin: 4px 0 0;
-  padding-top: 16px;
+  margin: 0;
+  padding: 10px 0 0;
 }
 .calculation-workflow .calculation-condition-grid {
-  padding-top: 16px;
+  padding-top: 0;
 }
 .calculation-workflow .calculation-current-check:not([hidden]) {
   margin-bottom: 24px;
@@ -2553,6 +2784,53 @@
 .calculation-workflow .catalog-settings {
   margin: 16px 0;
 }
+#dutyTools .calculation-conditions {
+  margin: 14px 2px 0;
+  padding: 0 14px;
+  border: 1px solid var(--dialog-line);
+  border-radius: 10px;
+  background: var(--dialog-soft);
+}
+#dutyTools .duty-auto {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+}
+#dutyTools .calculation-conditions .muted {
+  margin: 6px 0 12px;
+}
+#dutyTools .calculation-demand details > summary {
+  padding: 4px 10px;
+  gap: 11px;
+  min-height: 28px;
+}
+#dutyTools .calculation-demand details:not([open])::details-content {
+  transition: none;
+}
+#dutyTools .calculation-demand .calculation-conditions > summary {
+  min-height: 42px;
+}
+#dutyTools .calculation-conditions > summary::after {
+  content: '适用于所有工况';
+  color: var(--dialog-muted);
+  font-size: 12px;
+  font-weight: 400;
+  margin-inline-start: auto;
+}
+#dutyTools .calculation-demand details > summary::before {
+  content: '';
+  box-sizing: border-box;
+  flex: 0 0 7px;
+  height: 7px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: rotate(-45deg);
+}
+#dutyTools .calculation-demand details[open] > summary::before {
+  transform: rotate(45deg);
+}
 .calculation-workflow .calculation-main-actions,
 .calculation-workflow .goal-actions {
   position: sticky;
@@ -2565,6 +2843,70 @@
   align-items: center;
   flex-wrap: wrap;
   z-index: 2;
+}
+.calculation-workflow-root > .calculation-demand-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  flex: 0 0 auto;
+  min-width: 0;
+  border-top: 1px solid var(--dialog-line);
+  background: var(--dialog-paper);
+  padding-block: 12px 16px;
+}
+.calculation-demand-footer > [role='status'] {
+  flex: 1 1 220px;
+  min-width: 0;
+  color: var(--dialog-muted);
+  font-size: 12px;
+  max-height: 12vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.calculation-demand-footer > [role='status'] ul {
+  margin: 0;
+  padding: 2px;
+  list-style: none;
+}
+#dutyTools .calculation-demand-footer li button {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  height: auto;
+  min-height: 28px;
+  padding: 4px 8px;
+  color: var(--dialog-ink);
+  border: none;
+  box-shadow: none;
+}
+#dutyTools .calculation-demand-footer li + li {
+  margin-top: 4px;
+}
+#dutyTools .calculation-demand-footer li button:hover {
+  background: var(--dialog-soft);
+  text-decoration: underline;
+}
+.calculation-workflow .calculation-demand-footer > .calculation-main-actions {
+  position: static;
+  padding: 0;
+  border: 0;
+}
+.calculation-workflow-root > .calculation-demand {
+  box-sizing: border-box;
+  overflow-x: hidden;
+  min-width: 0;
+  padding-inline-end: 14px;
+  padding-block-end: 12px;
+  scrollbar-width: thin;
+}
+.calculation-demand select {
+  max-width: 100%;
+  box-sizing: border-box;
+  padding-inline-end: 28px;
+  text-overflow: ellipsis;
 }
 .calculation-workflow .calculation-run::before {
   content: '▶';
@@ -2617,14 +2959,13 @@
 .calculation-workflow .goal-component-details h4 {
   margin: 0 0 8px;
 }
-.calculation-workflow .goal-confirm {
-  border: 1px solid var(--dialog-primary);
-  border-radius: 10px;
-  padding: 16px;
-  margin: 16px 0;
+.calculation-workflow [data-goal-applied] h3 {
+  font-size: 15px;
+  margin: 18px 0 10px;
 }
-.calculation-workflow .goal-confirm button {
-  margin-right: 8px;
+.calculation-workflow [data-goal-applied] td:nth-child(3) {
+  font-weight: 650;
+  color: var(--dialog-ink);
 }
 .calculation-workflow .goal-comparison {
   overflow-x: auto;
@@ -2656,7 +2997,203 @@
 .calculation-workflow .catalog-tools > .calculation-main-actions {
   margin-top: auto;
 }
+#dutyTools :is(.calculation-comparison, .catalog-tools, .goal-tools) {
+  padding: 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  scrollbar-gutter: auto;
+}
+#dutyTools .goal-tools {
+  height: 100%;
+}
+#dutyTools .duty-page-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  padding: 2px 10px 12px 2px;
+  overscroll-behavior: contain;
+}
+#dutyTools :is(.goal-actions, .catalog-tools > .calculation-main-actions) {
+  position: static;
+  flex: 0 0 auto;
+  padding: 12px 0 16px;
+  align-items: center;
+  gap: 8px;
+}
+#dutyTools :is(.goal-actions, .catalog-tools > .calculation-main-actions) > :first-child {
+  margin-right: auto;
+}
+#dutyTools [data-goal-apply-hint] {
+  margin-inline: 5px;
+}
+#dutyTools [data-goal-apply-hint]:not(:empty) ~ [data-duty-page='catalog'] {
+  color: var(--duty-accent);
+}
+#dutyTools [data-goal-apply-hint]:empty,
+#dutyTools [data-goal-status]:empty,
+#dutyTools [data-catalog-status]:empty,
+#dutyTools
+  .duty-page-scroll:has([data-goal-result]:not(:empty), .calculation-current-check:not([hidden]))
+  [data-goal-guide],
+#dutyTools
+  .duty-page-scroll:has([data-goal-selected-detail]:not([hidden]))
+  :is(.goal-budget, [data-goal-advanced], [data-goal-status]) {
+  display: none;
+}
+#dutyTools .goal-budget {
+  gap: 12px;
+  margin-bottom: 10px;
+}
+#dutyTools .goal-budget label {
+  display: flex;
+  flex-direction: row;
+  gap: 10px;
+  align-items: center;
+  margin: 0;
+  white-space: nowrap;
+}
+#dutyTools .goal-budget :is(input, select) {
+  width: 150px;
+  margin: 0;
+}
+#dutyTools [data-goal-advanced] {
+  padding: 10px 4px;
+  border-bottom: 1px solid var(--dialog-line);
+}
+#dutyTools :is([data-goal-status], [data-catalog-status], .calculation-result-status) {
+  padding: 9px 12px;
+  background: var(--dialog-soft);
+  border-radius: 7px;
+  color: var(--dialog-ink);
+  margin: 10px 0;
+  overflow-wrap: anywhere;
+}
+#dutyTools .goal-comparison :is(td, th) {
+  padding: 7px 8px;
+  white-space: normal;
+  vertical-align: middle;
+  font-variant-numeric: tabular-nums;
+}
+#dutyTools .goal-comparison th small {
+  display: block;
+  color: var(--dialog-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+#dutyTools .goal-comparison td label {
+  flex-direction: row;
+  white-space: nowrap;
+  font-size: 12px;
+  color: inherit;
+  cursor: pointer;
+}
+#dutyTools .goal-comparison input[type='radio'] {
+  margin: 0;
+  width: 14px;
+  height: 14px;
+  min-height: 0;
+  accent-color: var(--duty-accent);
+}
+#dutyTools .goal-comparison tr:has(input[type='radio']) {
+  cursor: pointer;
+}
+#dutyTools .goal-comparison tbody tr:hover td {
+  background: var(--dialog-soft);
+}
+#dutyTools .goal-comparison tr:has(input:checked) td {
+  background: var(--duty-selection);
+  color: var(--dialog-ink);
+}
+#dutyTools .goal-comparison tr:has(input:checked) td:first-child {
+  box-shadow: inset 3px 0 var(--duty-marker);
+}
+#dutyTools [data-goal-detail] {
+  height: 30px;
+  padding: 0 10px;
+  white-space: nowrap;
+}
+#dutyTools .goal-comparison details {
+  padding: 10px 14px;
+}
+#dutyTools .goal-detail-heading {
+  margin: 0 0 12px;
+}
+#dutyTools .goal-component-details {
+  margin: 14px 0;
+}
+#dutyTools .catalog-origin {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  justify-content: space-between;
+}
+#dutyTools [data-catalog-source] {
+  font-size: 15px;
+}
+#dutyTools [data-catalog-pick] {
+  width: 160px;
+  margin: 0;
+}
+#dutyTools [data-catalog-parts] {
+  border: none;
+  padding: 5px 3px 14px;
+}
+#dutyTools .catalog-kinds {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+#dutyTools .catalog-kinds button {
+  display: grid;
+  justify-content: start;
+  text-align: left;
+  gap: 5px;
+  height: auto;
+  padding: 14px 18px;
+  color: var(--dialog-ink);
+  white-space: normal;
+}
+#dutyTools .catalog-kinds span {
+  color: var(--dialog-muted);
+  font-size: 12px;
+}
+#dutyTools .catalog-kinds button[aria-pressed='true'] {
+  color: var(--duty-accent);
+  border-color: color-mix(in srgb, var(--duty-accent) 45%, var(--dialog-line));
+  background: var(--duty-selection);
+  box-shadow: inset 3px 0 var(--duty-marker);
+}
+#dutyTools .catalog-settings {
+  margin-bottom: 0;
+  padding: 12px 3px;
+}
+#dutyTools .catalog-settings label {
+  margin: 0;
+  gap: 5px;
+}
+@media (min-width: 701px) {
+  #dutyTools .catalog-compact {
+    display: none;
+  }
+}
+@media (max-width: 700px) {
+  #dutyTools .catalog-kinds {
+    display: none;
+  }
+}
 @media (max-width: 800px) {
+  #dutyTools .calculation-phase-sidebar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    padding: 0;
+    border: 0;
+    align-items: center;
+  }
+  #dutyTools .phase-list-heading {
+    grid-column: 1 / -1;
+  }
   .calculation-phase-layout {
     grid-template-columns: 1fr;
   }
@@ -2666,7 +3203,7 @@
   .calculation-phase-navigation {
     display: flex;
     position: static;
-    overflow-x: auto;
+    overflow: auto hidden;
   }
   .calculation-workflow .calculation-phase-navigation button {
     min-width: 130px;

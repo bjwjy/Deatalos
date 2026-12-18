@@ -16,6 +16,7 @@ const definitions: readonly (readonly [string, string, NetworkUiIcon, string])[]
   ['networkRecovery', 'network-recovery', 'document', 'wide'],
   ['controllerDialog', 'controller', 'settings', 'wide'],
   ['sizingTools', 'sizing', 'settings', 'wide'],
+  ['detailedActuator', 'actuator-study', 'grid', 'wide'],
   ['dutyTools', 'duty', 'grid', 'wide'],
   ['curveTools', 'curve', 'chart', 'wide'],
   ['formalExport', 'formal', 'save', 'wide'],
@@ -40,7 +41,7 @@ function buttonClasses(dialog: HTMLDialogElement): void {
     addClass(button, 'dialog-button');
     if (
       button.matches(
-        '.primary,#saveProbe,#saveController,#throttleControlApply,#applyPressureBands,#aiPreviewParameters,#aiBuildPrompt',
+        '.primary,#saveProbe,#finishController,#throttleControlApply,#applyPressureBands,#aiPreviewParameters,#aiBuildPrompt',
       )
     )
       addClass(button, 'dialog-primary');
@@ -186,13 +187,6 @@ function simpleDialogs(): void {
       actions.insertBefore(closeButton(pressure), apply);
       apply.classList.add('dialog-primary');
     }
-  }
-  const controller = element('controllerDialog');
-  if (controller instanceof HTMLDialogElement) {
-    const formerCommands = controller.querySelector('.controller-commands');
-    const right = footer(controller, ['stopControllers', 'saveController'], 'saveController');
-    formerCommands?.remove();
-    right.prepend(closeButton(controller));
   }
 }
 function helpSurface(): void {

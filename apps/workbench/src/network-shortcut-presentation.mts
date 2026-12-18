@@ -27,7 +27,7 @@ export function setupNetworkShortcutPresentation(): void {
   head('run')?.insertBefore(phase, head('run')?.querySelector('.c1-fold-button') ?? null);
   action('properties', '设置', () => element('openProperties').click(), 'data-shortcut-open');
   action('results', '更多', () => open('resultDataDialog'));
-  action('sizing', '更多', () => open('sizingTools'));
+  action('sizing', '多工况 ↗', () => element('openProjectCalculation').click());
   action('ai', '历史 ↗', () => open('aiCandidateHistory'));
   action('diagnostics', '历史 ↗', () =>
     element('diagnosticsDialog').dispatchEvent(new Event('show-diagnostic-history')),
@@ -53,10 +53,14 @@ export function setupNetworkShortcutPresentation(): void {
       chart: '曲线查看',
       export: '曲线导出',
       preview: '导出预览',
-      settings: '曲线查看与出图',
+      settings: '出图设置',
     }[next];
     const destination = element('curve-destination-field');
     (next === 'export' || next === 'preview' ? exportFields : element('curve-destination-home')).append(destination);
+    // Saving must not resize the plot and shift the tick positions.
+    const status = element('curve-toolsStatus');
+    if (next === 'settings') element('curveCompareControls').before(status);
+    else commands.prepend(status);
   }
   function chart(next: 'chart' | 'export'): void {
     mode(next);
@@ -136,24 +140,19 @@ export function setupNetworkShortcutPresentation(): void {
     height(plot.getBoundingClientRect().height + (event.key === 'ArrowDown' ? 20 : -20));
   });
   const commands = document.createElement('footer');
-  const info = document.createElement('div');
-  info.className = 'shortcut-chart-info';
   const details = document.createElement('div');
   details.className = 'c1-inspection-toolbar shortcut-chart-details';
   const inspectLabel = document.createElement('label');
   const inspect = document.createElement('input');
   inspect.type = 'checkbox';
   inspectLabel.append(inspect, ' 数据详细');
+  inspectLabel.title = '悬停读数，点击固定或取消';
   details.append(inspectLabel, element('curveInspectionReadout'));
   inspect.addEventListener('change', () => {
     viewer.dataset.detailsEnabled = String(inspect.checked);
     if (!inspect.checked) element('curve-hover').hidden = true;
   });
-  element('curve-frame').before(info, details);
-  const source = element('curve-source');
-  new MutationObserver(() => {
-    info.textContent = source.textContent;
-  }).observe(source, { childList: true });
+  element('curve-frame').before(details);
   const exportFields = document.createElement('div');
   exportFields.className = 'shortcut-curve-export-fields';
   exportFields.innerHTML = `<label>输出格式<select id="shortcutCurveFormat"><option value="savePdf">PDF 图</option><option value="saveSvg">SVG 图</option><option value="saveCsv">CSV 数据</option><option value="saveData">曲线数据文件</option></select></label>
@@ -178,11 +177,18 @@ export function setupNetworkShortcutPresentation(): void {
   const filename = exportFields.querySelector('input');
   if (!format || !filename) throw new Error('Curve export controls missing');
   const target = () => element('curve-' + format.value);
+  const invalidName = '请填写有效文件名。';
+  filename.addEventListener('input', () => {
+    const status = element('curve-toolsStatus');
+    if (status.textContent === invalidName) status.textContent = '';
+  });
+  const back = command('返回导出', () => mode('export'), 'settings');
+  element('curve-close').before(back);
   const preview = command(
     '导出',
     () => {
       if (!filename.value.trim() || /[\\/:*?"<>|\u0000-\u001f]/.test(filename.value) || /[. ]$/.test(filename.value)) {
-        element('curve-toolsStatus').textContent = '请填写有效文件名。';
+        element('curve-toolsStatus').textContent = invalidName;
         filename.focus();
         return;
       }
@@ -204,7 +210,7 @@ export function setupNetworkShortcutPresentation(): void {
   reflect();
   commands.append(
     close,
-    command('导出', () => mode('export'), 'chart'),
+    command('导出', () => mode('export'), 'chart', true),
     command('出图设置', () => mode('settings'), 'export'),
     preview,
     command('返回调整', () => mode('export'), 'preview'),
@@ -215,6 +221,7 @@ export function setupNetworkShortcutPresentation(): void {
     mode('settings');
     delete viewer.dataset.fromShortcut;
     delete viewer.dataset.detailsEnabled;
+    element('curve-record-details').removeAttribute('open');
     inspect.checked = false;
     filename.value = '曲线图';
     format.selectedIndex = 0;

@@ -6,30 +6,40 @@ function head(x: number, y: number, dx: number, dy: number): string {
     s = dy / length;
   return `M${x - 7 * c + 4 * s} ${y - 7 * s - 4 * c}L${x} ${y}L${x - 7 * c - 4 * s} ${y - 7 * s + 4 * c}`;
 }
+type DriveKind = Exclude<ValveEndActuation['manual' | 'mechanical' | 'fluid'], 'none'>;
+const hydraulicForce = '<rect y="-9" width="18" height="18"/><path fill="#354b62" stroke="none" d="M1 0L17 -8V8Z"/>';
+const coil = '<rect y="-10" width="36" height="20"/><path d="M8 -10L26 10"/>';
+const endMarks: Readonly<Record<DriveKind, string>> = {
+  solenoid: coil,
+  hydraulic: '<g transform="scale(1.5 1)">' + hydraulicForce + '</g>',
+  button: '<path d="M0 -3H12M0 3H12M12 -8V8H17V-8Z"/>',
+  lever: '<path d="M0 -3H16M0 3H14M13 7L20 -11"/><circle cx="21" cy="-14" r="3"/>',
+  pedal: '<path d="M0 -3H16M0 3H18M14 -8L19 7L24 5"/>',
+  plunger: '<path d="M0 -3H15A3 3 0 0 1 15 3H0"/>',
+  roller: '<path d="M0 -3H16M0 3H16"/><circle cx="19" cy="0" r="4.5"/><circle cx="19" cy="0" r="1"/>',
+};
+const returnSpring = '<path data-spring="true" d="M0 0H4L8 -8L14 8L20 -8L26 8L30 0H34"/>';
 function endSymbol(value: ValveEndActuation): string {
-  let svg = value.springReturn
-    ? '<path data-spring="true" d="M0 0H4L8 -8L14 8L20 -8L26 8L30 0H34"/>'
-    : '<path d="M0 0H12"/>';
-  const start = value.springReturn ? 34 : 12;
-  if (value.pilotStage) svg += `<path data-pilot-stage="true" d="M${start + 14} -10L${start} 0L${start + 14} 10Z"/>`;
-  const x = start + (value.pilotStage ? 18 : 0);
-  const kinds = [value.manual, value.mechanical, value.fluid].filter((item) => item !== 'none');
-  if (!kinds.length) return svg;
-  svg += `<path d="M${start} 0H${x + 5}"/>`;
-  if (kinds.length > 1) svg += `<path d="M${x + 5} ${-(kinds.length - 1) * 13}V${(kinds.length - 1) * 13}"/>`;
-  for (const [index, kind] of kinds.entries()) {
-    const y = (index - (kinds.length - 1) / 2) * 26;
-    let mark = '';
-    if (kind === 'solenoid') mark = '<rect x="0" y="-11" width="20" height="22"/><path d="M1 10L19 -10"/>';
-    if (kind === 'hydraulic') mark = '<path d="M20 -10L0 0L20 10Z"/>';
-    if (kind === 'button') mark = '<path d="M0 0H15M15 -9V9M19 -9V9"/>';
-    if (kind === 'lever') mark = '<path d="M0 0L14 -14"/><circle cx="16" cy="-16" r="3"/>';
-    if (kind === 'pedal') mark = '<path d="M0 0H9L18 10M11 12L23 7"/>';
-    if (kind === 'plunger') mark = '<path d="M0 0H15M15 -7V7"/>';
-    if (kind === 'roller') mark = '<path d="M0 0H10"/><circle cx="15" cy="0" r="5"/>';
-    svg += `<g data-drive-kind="${kind}" transform="translate(${x + 5} ${y})">${mark}</g>`;
+  const kinds = [value.manual, value.mechanical, value.fluid].filter((kind): kind is DriveKind => kind !== 'none');
+  const controls = kinds.map((kind) => '<g data-drive-kind="' + kind + '">' + endMarks[kind] + '</g>');
+  if (value.pilotStage) {
+    const stage = '<g data-pilot-stage="true">' + hydraulicForce + '</g>';
+    if (controls.length) {
+      const index = value.fluid === 'none' ? controls.length - 1 : kinds.indexOf(value.fluid);
+      controls[index] = stage + '<g transform="translate(18 0)">' + controls[index] + '</g>';
+    } else controls.push(stage);
   }
-  return svg;
+  if (value.springReturn) controls.unshift(returnSpring);
+  if (!controls.length) return '';
+  // Spring and drive act on the same spool end. Place independent controls in parallel.
+  const pitch = Math.min(24, 60 / controls.length);
+  const fit = controls.length > 2 ? ' scale(' + pitch / 26 + ')' : '';
+  return controls
+    .map(
+      (mark, i) =>
+        '<g transform="translate(0 ' + (i - (controls.length - 1) / 2) * pitch + ')' + fit + '">' + mark + '</g>',
+    )
+    .join('');
 }
 export function directionalDriveSymbols(halfWidth: number, actuation: ValveActuation = defaultValveActuation): string {
   return `<g data-valve-drive="left" transform="translate(${-halfWidth} 0) scale(-1 1)">${endSymbol(actuation.left)}</g><g data-valve-drive="right" transform="translate(${halfWidth} 0)">${endSymbol(actuation.right)}</g>`;

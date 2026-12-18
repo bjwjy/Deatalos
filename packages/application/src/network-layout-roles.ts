@@ -1,4 +1,4 @@
-import { immutable } from '@hyd/domain';
+import { immutable, type NetworkProject } from '@hyd/domain';
 
 type LayoutRole =
   | 'actuator'
@@ -76,3 +76,27 @@ export const networkLayoutProfiles: Readonly<Partial<Record<string, LayoutProfil
   'adjustable-pressure-switch': { role: 'instrument', ports: { H: 'tap' } },
   'dynamic-controller': { role: 'controller', ports: {} },
 });
+
+export function controllerIds(project: NetworkProject): Set<string> {
+  return new Set(
+    project.design.components.filter((c) => networkLayoutProfiles[c.typeId]?.role === 'controller').map((c) => c.id),
+  );
+}
+
+/** Gauge numbers are scoped to their owners. Give the temporary ownerless view unique numbers. */
+export function circuitWithoutControllers(project: NetworkProject, ids: ReadonlySet<string>): NetworkProject {
+  return {
+    ...project,
+    ...(project.controlProbes
+      ? {
+          controlProbes: project.controlProbes.map((p, index) => ({
+            ...p,
+            controllerId: null,
+            number: index + 1,
+          })),
+        }
+      : {}),
+    design: { ...project.design, components: project.design.components.filter((c) => !ids.has(c.id)) },
+    layout: { ...project.layout, components: project.layout.components.filter((p) => !ids.has(p.componentId)) },
+  };
+}

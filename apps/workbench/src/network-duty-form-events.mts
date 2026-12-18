@@ -8,7 +8,7 @@ interface DutyEditActions {
   refreshSplitFields(phase: Element): void;
   invalidate(message: string): void;
   goal: { invalidate(message: string): void; solve(): void };
-  catalog: { invalidate(message: string): void };
+  catalog: { invalidate(message?: string): void };
 }
 
 // Row controls are recreated when the circuit changes; their shared edits stay bound to the form.
@@ -19,9 +19,14 @@ export function bindDutyFormEvents(
 ): void {
   const { root, el, navigation, goalRoot, catalogRoot, enterSelection } = form;
   const { goal, catalog, invalidate } = actions;
+  goalRoot.addEventListener('calculation:selection', () => catalog.invalidate());
+  el('Phases').addEventListener('duty:reorder', () => {
+    goal.invalidate('工况顺序已调整，请重新选配。');
+    invalidate('工况顺序已调整，请重新核算。');
+  });
   function beginDutyEdit(target: EventTarget | null): boolean {
     if (target instanceof Node && (goalRoot.contains(target) || catalogRoot.contains(target))) {
-      catalog.invalidate('输入已改变，请重新筛选目录。');
+      catalog.invalidate();
       return false;
     }
     if (target instanceof Node) goal.invalidate('工况输入已改变，请重新校核或求解。');

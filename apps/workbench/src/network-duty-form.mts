@@ -1,8 +1,9 @@
 import type { DutySupplyGroup } from '@hyd/engineering';
+import { bindDutySort } from './network-duty-sort.mjs';
 import { calculationNumber, watchCalculationUnits } from './network-calculation-form.mjs';
 import { element, escapeHtml as esc } from './network-dom.mjs';
 
-function phaseNavigation(phases: HTMLElement, addButton: HTMLElement) {
+function phaseNavigation(editor: HTMLElement, phases: HTMLElement, addButton: HTMLElement) {
   const layout = document.createElement('div');
   layout.className = 'calculation-phase-layout';
   const nav = document.createElement('nav');
@@ -10,31 +11,67 @@ function phaseNavigation(phases: HTMLElement, addButton: HTMLElement) {
   nav.setAttribute('aria-label', '计算工况');
   const sidebar = document.createElement('aside');
   sidebar.className = 'calculation-phase-sidebar';
-  phases.before(layout);
-  sidebar.append(nav, addButton);
-  layout.append(sidebar, phases);
+  editor.before(layout);
+  const heading = document.createElement('div');
+  heading.className = 'phase-list-heading';
+  const count = document.createElement('span');
+  heading.append('工况列表', count);
+  sidebar.append(heading, nav, addButton);
+  layout.append(sidebar, editor);
 
   let visiblePhase = '';
   function refresh(selected = visiblePhase): void {
+    const previous = visiblePhase;
     const rows = [...phases.querySelectorAll<HTMLElement>('[data-duty-phase]')];
     visiblePhase = rows.some((row) => row.dataset.dutyPhase === selected)
       ? selected
       : (rows[0]?.dataset.dutyPhase ?? '');
-    nav.replaceChildren();
+    const buttons = new Map([...nav.querySelectorAll('button')].map((button) => [button.dataset.phaseTarget, button]));
+    let total = 0;
     for (const row of rows) {
-      const button = document.createElement('button');
+      const button = buttons.get(row.dataset.dutyPhase) ?? document.createElement('button');
+      buttons.delete(row.dataset.dutyPhase);
       const name = row.querySelector<HTMLInputElement>('[data-duty-name]')?.value || '未命名工况';
       const included = row.querySelector<HTMLInputElement>('[data-duty-included]')?.checked;
+      if (included) total++;
       button.type = 'button';
       button.dataset.phaseTarget = row.dataset.dutyPhase;
       button.textContent = name + (included ? '' : ' · 未纳入');
+      button.title = button.textContent + ' · 长按拖动排序，或按 Alt + ↑ / ↓';
       button.setAttribute('aria-current', String(row.dataset.dutyPhase === visiblePhase));
       row.hidden = row.dataset.dutyPhase !== visiblePhase;
-      nav.append(button);
+      if (!button.parentElement) nav.append(button);
+    }
+    for (const button of buttons.values()) button.remove();
+    count.textContent = '已选 ' + total + '/' + rows.length;
+    if (visiblePhase !== previous && nav.closest('dialog[open]')) {
+      const current = nav.querySelector<HTMLElement>('[aria-current="true"]');
+      current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      const pane = layout.closest('.calculation-demand');
+      if (pane) pane.scrollTop = 0;
     }
   }
+  bindDutySort(nav, phases, refresh);
   nav.addEventListener('click', (event) => {
     if (event.target instanceof HTMLButtonElement) refresh(event.target.dataset.phaseTarget);
+  });
+  nav.addEventListener('keydown', (event) => {
+    if (!(event.target instanceof HTMLButtonElement)) return;
+    const current = event.target;
+    const next =
+      event.key === 'ArrowDown'
+        ? current.nextElementSibling
+        : event.key === 'ArrowUp'
+          ? current.previousElementSibling
+          : event.key === 'Home'
+            ? nav.firstElementChild
+            : event.key === 'End'
+              ? nav.lastElementChild
+              : null;
+    if (!(next instanceof HTMLButtonElement)) return;
+    event.preventDefault();
+    next.focus();
+    refresh(next.dataset.phaseTarget);
   });
   function reveal(control: HTMLElement): void {
     const phase = control.closest<HTMLElement>('[data-duty-phase]')?.dataset.dutyPhase;
@@ -55,19 +92,20 @@ export function createDutyForm(rootId: string, prefix: string) {
     calculationNumber('limit', '供油限压预算', 'MPa', Number.MIN_VALUE, 70),
   ].join('');
   root.innerHTML = [
-    '<p class="calculation-intro">选择本次工况与参与动作，填写目标要求。</p>',
-    `<div id="${id('Phases')}"></div><button id="${id('AddPhase')}" type="button">＋ 新增工况</button>`,
-    '<details class="calculation-conditions"><summary>计算条件与参数来源</summary>',
-    `<label><input id="${id('Automatic')}" type="checkbox" checked>自动补全未填写参数</label>`,
-    `<button id="${id('RestoreAutomatic')}" type="button">恢复全部自动配置</button>`,
-    '<p class="muted">保留当前默认配置。已修改或清空的数值不会自动回填；需要时可恢复自动配置。</p>',
+    '<p class="calculation-intro" role="status" hidden></p>',
+    `<button id="${id('AddPhase')}" type="button">＋ 新增工况</button>`,
+    `<div id="${id('PhaseEditor')}"><div id="${id('Phases')}"></div>`,
+    '<details class="calculation-conditions"><summary>计算条件</summary>',
+    `<div class="duty-auto"><label><input id="${id('Automatic')}" type="checkbox" checked>自动补全未填写参数</label>`,
+    `<button id="${id('RestoreAutomatic')}" type="button">恢复全部自动配置</button></div>`,
+    '<p class="muted">手动修改或清空的数值会保留。恢复自动配置会重置这些输入。</p>',
     `<label><span data-duty-source-label>指定泵</span><select id="${id('Pump')}"></select></label>`,
-    `<div id="${id('PumpFields')}">${pumpFields}</div><p id="${id('SavedBoundary')}" class="muted"></p></details>`,
+    `<div id="${id('PumpFields')}">${pumpFields}</div><p id="${id('SavedBoundary')}" class="muted"></p></details></div>`,
     `<button id="${id('Preview')}">核算当前设计</button><button id="${id('Cancel')}" disabled>取消预览</button>`,
     `<button id="${id('Apply')}" disabled>应用到指定泵</button><button id="${id('Export')}" disabled>导出计算过程 CSV</button>`,
     `<button id="${id('Word')}" disabled>导出计算书…</button><div id="${id('Status')}" role="status"></div><div id="${id('Result')}"></div>`,
   ].join('');
-  const navigation = phaseNavigation(el('Phases'), el('AddPhase'));
+  const navigation = phaseNavigation(el('PhaseEditor'), el('Phases'), el('AddPhase'));
   const enterSelection = document.createElement('button');
   enterSelection.id = id('Select');
   enterSelection.type = 'button';
@@ -75,20 +113,7 @@ export function createDutyForm(rootId: string, prefix: string) {
   el('Cancel').before(enterSelection);
 
   const groupFields = document.createElement('div');
-  const sources = document.createElement('details');
-  sources.innerHTML = '<summary>查看参数来源</summary><div data-calculation-sources></div>';
-  el('SavedBoundary').after(groupFields, sources);
-  sources.addEventListener('toggle', () => {
-    if (!sources.open) return;
-    const list = sources.querySelector('[data-calculation-sources]');
-    if (list)
-      list.innerHTML = [...root.querySelectorAll<HTMLInputElement>('[data-duty-field]')]
-        .map(
-          (input) =>
-            `<p>${esc(input.dataset.fieldLabel ?? '')} · ${esc(input.dataset.source ?? '本次输入')}${input.dataset.edited === 'true' ? '（已修改）' : ''}</p>`,
-        )
-        .join('');
-  });
+  el('SavedBoundary').after(groupFields);
   const catalogRoot = document.createElement('section');
   const goalRoot = document.createElement('section');
   root.append(catalogRoot, goalRoot);

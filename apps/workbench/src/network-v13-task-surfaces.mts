@@ -87,9 +87,14 @@ function pane(): HTMLDivElement {
   node.className = 'b3-pane';
   return node;
 }
-function calculation(rootId: string, prefix: string, sizing: boolean): void {
+type CalculationPage = 'demand' | 'goal' | 'catalog';
+let activateCalculation: ((key: CalculationPage) => void) | undefined;
+/** Display the existing workflow without invoking calculation or applying a plan. */
+export function showCalculationPage(page: CalculationPage): void {
+  activateCalculation?.(page);
+}
+function calculation(rootId: string, prefix: string): void {
   const root = element(rootId);
-  const host = element(sizing ? 'sizingForm' : rootId);
   const goal = root.querySelector<HTMLElement>(':scope>.goal-tools');
   const catalog = root.querySelector<HTMLElement>(':scope>.catalog-tools');
   if (!goal || !catalog) throw new Error('Calculation task views missing');
@@ -105,27 +110,23 @@ function calculation(rootId: string, prefix: string, sizing: boolean): void {
   root.append(demand, comparison);
   for (const child of originals) if (child !== goal && child !== catalog) demand.append(child);
   check.append(element(prefix + 'Result'));
-  comparison.append(check, goal);
+  const goalScroll = document.createElement('div');
+  goalScroll.className = 'duty-page-scroll';
+  const goalActions = goal.querySelector<HTMLElement>('.goal-actions');
+  if (!goalActions) throw new Error('Missing comparison actions');
+  goalScroll.append(check, ...[...goal.children].filter((child) => child !== goalActions));
+  goal.prepend(goalScroll);
+  comparison.append(goal);
   const actions = document.createElement('div');
   actions.className = 'calculation-main-actions';
   actions.append(element(prefix + 'Preview'), element(prefix + 'Select'));
-  demand.append(actions);
+  const footer = document.createElement('footer');
+  footer.className = 'calculation-demand-footer';
+  footer.append(element(prefix + 'Status'), actions);
+  root.append(demand, comparison, catalog, footer);
   for (const suffix of ['Cancel', 'Apply', 'Export', 'Word']) element(prefix + suffix).hidden = true;
   element(prefix + 'Preview').classList.add('calculation-run');
   element(prefix + 'Select').classList.add('primary');
-  const resize = sizing ? element('sizingResize') : null;
-  const mode = sizing ? element('sizingMode') : null;
-  if (mode instanceof HTMLSelectElement) mode.closest('label')?.setAttribute('hidden', '');
-  if (resize) {
-    const estimate = document.createElement('details');
-    estimate.className = 'calculation-estimate';
-    const title = document.createElement('summary');
-    title.textContent = '单缸尺寸估算';
-    resize.hidden = false;
-    estimate.append(title, resize);
-    demand.insertBefore(estimate, actions);
-  }
-  root.append(demand, comparison, catalog);
   const activate = tabs(
     root,
     [
@@ -134,12 +135,24 @@ function calculation(rootId: string, prefix: string, sizing: boolean): void {
       { key: 'catalog', label: '选型与导出', pane: catalog },
     ],
     (key) => {
+      footer.hidden = key !== 'demand';
       if (key === 'catalog') catalog.dispatchEvent(new Event('calculation:catalog'));
     },
   );
+  activateCalculation = activate;
   root.addEventListener('calculation:invalid', () => activate('demand'));
+  root.addEventListener('click', (event) => {
+    if (!(event.target instanceof Element)) return;
+    const link = event.target.closest<HTMLElement>('[data-duty-page]');
+    if (!link?.dataset.dutyPage) return;
+    activate(link.dataset.dutyPage);
+    root.querySelector<HTMLButtonElement>('.b3-tabs [aria-selected="true"]')?.focus({ preventScroll: true });
+  });
   element(prefix + 'Preview').addEventListener('click', () => {
-    if (root.closest('dialog')?.open && element(prefix + 'Result').textContent?.trim()) activate('goal');
+    if (root.closest('dialog')?.open && element(prefix + 'Result').textContent?.trim()) {
+      activate('goal');
+      goalScroll.scrollTop = 0;
+    }
   });
   const reflect = () => {
     check.hidden = !!goal.querySelector('[data-goal-result]')?.textContent?.trim();
@@ -147,7 +160,7 @@ function calculation(rootId: string, prefix: string, sizing: boolean): void {
   const goalResult = goal.querySelector('[data-goal-result]');
   if (goalResult) new MutationObserver(reflect).observe(goalResult, { childList: true, subtree: true });
   reflect();
-  host.classList.add('calculation-workflow-host');
+  element('dutyForm').classList.add('calculation-workflow-host');
 }
 
 function curve(): void {
@@ -163,7 +176,10 @@ function curve(): void {
   for (const child of [...body.childNodes]) {
     // Retain the history panel's origin comment in the settings column while the sidebar borrows its node.
     if (child instanceof Comment && child.data === 'status-origin:history') settings.append(child);
-    else if (child instanceof HTMLElement && ['curve-settings', 'recordSourcePanel', 'curve-source'].includes(child.id))
+    else if (
+      child instanceof HTMLElement &&
+      ['curve-settings', 'recordSourcePanel', 'curve-record-details'].includes(child.id)
+    )
       settings.append(child);
     else chart.append(child);
   }
@@ -310,9 +326,8 @@ function ai(): void {
   const activate = tabs(
     root,
     [
-      { key: 'advanced', label: '本机连接', pane: element('aiConnection') },
+      { key: 'ordinary', label: '从 JSON 生成回路', pane: element('aiOrdinarySettings') },
       { key: 'candidate', label: '修改候选', pane: element('aiCandidatePane') },
-      { key: 'ordinary', label: '手动建议', pane: element('aiOrdinarySettings') },
     ],
     undefined,
     'vertical',
@@ -342,8 +357,7 @@ export function setupNetworkTaskSurfaces(): void {
     undefined,
     'vertical',
   );
-  calculation('basicDutyForm', 'basic', true);
-  calculation('dutyForm', 'duty', false);
+  calculation('basicDutyForm', 'basic');
   curve();
   formal();
   ai();

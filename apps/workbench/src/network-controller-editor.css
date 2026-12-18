@@ -1,0 +1,552 @@
+/* Scoped to the sequence editor; the app's dialog and palette own the shell. */
+#controllerDialog.v13-dialog {
+  --controller-secondary: color-mix(in srgb, var(--dialog-ink) 80%, var(--dialog-paper));
+  --controller-selected: color-mix(in srgb, var(--dialog-ink) 9%, var(--dialog-paper));
+  --controller-border: color-mix(in srgb, var(--dialog-ink) 19%, var(--dialog-paper));
+  --controller-error: #a33229;
+  width: min(940px, calc(100vw - 40px));
+  height: min(688px, var(--dialog-room), calc(100dvh - 44px));
+}
+:root[data-palette='coral'] #controllerDialog.v13-dialog {
+  --controller-error: #ffb4a6;
+}
+#controllerDialog [hidden] {
+  display: none !important;
+}
+#controllerDialog .v13-dialog-header {
+  padding: 12px 22px;
+  min-height: 56px;
+}
+#controllerDialog #controllerTitle {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+#controllerDialog .v13-dialog-body {
+  overflow: hidden;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  scrollbar-gutter: auto;
+}
+#controllerDialog #controllerForm {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+#controllerDialog .controller-setup {
+  display: grid;
+  grid-template-columns: 1fr 1.6fr minmax(110px, 0.5fr);
+  gap: 16px;
+  border-bottom: 1px solid var(--dialog-line);
+  padding: 14px 22px 18px;
+}
+#controllerDialog #controllerForm label,
+#controllerDialog .controller-caption {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  min-width: 0;
+  gap: 6px;
+  padding: 0;
+  margin: 0;
+  color: var(--controller-secondary);
+  font-size: 12px;
+  font-weight: 450;
+  line-height: 18px;
+}
+#controllerDialog #controllerForm [data-field] {
+  display: block;
+  min-width: 0;
+  width: 100%;
+}
+#controllerDialog #controllerForm :is(input:not([type='radio'], [type='checkbox']), select) {
+  display: block;
+  width: 100%;
+  height: 35px;
+  min-width: 0;
+  max-width: none;
+  padding: 0 10px;
+  color: var(--dialog-ink);
+  background-color: var(--dialog-field);
+  border: 1px solid var(--controller-border);
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 450;
+  line-height: normal;
+  margin: 0;
+}
+#controllerDialog #controllerForm input::placeholder {
+  color: var(--controller-secondary);
+  opacity: 1;
+}
+#controllerDialog #controllerForm :is(input:not([type='radio'], [type='checkbox']), select):focus {
+  outline: 2px solid var(--dialog-ink);
+  outline-offset: -1px;
+  box-shadow: none;
+}
+#controllerDialog #controllerForm :is(input, select)[aria-invalid='true'] {
+  outline: 2px solid var(--controller-error);
+  outline-offset: -1px;
+}
+#controllerDialog .controller-workspace {
+  display: grid;
+  grid-template-columns: minmax(222px, 30%) minmax(0, 1fr);
+  min-height: 0;
+}
+#controllerDialog .controller-workspace aside {
+  display: flex;
+  min-height: 0;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 14px 14px 20px;
+  background: var(--dialog-soft);
+  border-right: 1px solid var(--dialog-line);
+}
+#controllerDialog :is(.controller-order, .controller-edit-heading, .controller-until) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 14px;
+}
+#controllerDialog .controller-order {
+  padding: 0 4px;
+  min-height: 29px;
+}
+#controllerDialog :is(#controllerCount, #controllerTiming) {
+  font-size: 12px;
+  color: var(--controller-secondary);
+  font-variant-numeric: tabular-nums;
+}
+#controllerDialog #controllerTiming {
+  padding: 2px 4px 0;
+}
+#controllerDialog #controllerStepList {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  flex-direction: column;
+  gap: 3px;
+  position: relative;
+  overflow: auto;
+  overflow-anchor: none;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  margin: 0 -6px;
+  padding: 2px 6px;
+}
+#controllerDialog #controllerStepList .controller-step {
+  display: flex;
+  width: 100%;
+  min-width: 0;
+  align-items: center;
+  text-align: left;
+  justify-content: start;
+  flex: none;
+  gap: 11px;
+  height: 50px;
+  margin: 0;
+  padding: 4px 8px 4px 10px;
+  box-shadow: none;
+  border: 1px solid transparent;
+  background: transparent;
+  border-radius: 10px;
+  cursor: grab;
+  color: var(--dialog-ink);
+  touch-action: none;
+}
+#controllerDialog #controllerStepList .controller-step:hover {
+  background: var(--controller-selected);
+}
+#controllerDialog #controllerStepList .controller-step[aria-pressed='true'] {
+  background: var(--dialog-paper);
+  border-color: var(--controller-border);
+  box-shadow: 0 2px 5px #0000000a;
+}
+#controllerDialog #controllerStepList .controller-step:focus-visible,
+#controllerDialog button:focus-visible {
+  outline: 2px solid var(--dialog-ink);
+  outline-offset: -2px;
+}
+#controllerDialog .step-index {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 29px;
+  height: 29px;
+  border: 1px solid var(--controller-border);
+  border-radius: 8px;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+#controllerDialog .controller-step[aria-pressed='true'] .step-index {
+  background: var(--dialog-ink);
+  color: var(--dialog-paper);
+  border-color: transparent;
+}
+#controllerDialog .step-copy {
+  min-width: 0;
+  display: grid;
+  flex: 1;
+  gap: 3px;
+  line-height: 1.45;
+}
+#controllerDialog .step-copy :is(strong, small) {
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+#controllerDialog .step-copy strong {
+  font-size: 13px;
+  font-weight: 550;
+}
+#controllerDialog .step-copy small {
+  color: var(--controller-secondary);
+  font-size: 12px;
+}
+#controllerDialog .step-grip {
+  font-size: 16px;
+  color: var(--controller-secondary);
+  opacity: 0;
+}
+#controllerDialog .controller-step:is(:hover, [aria-pressed='true']) .step-grip {
+  opacity: 0.75;
+}
+#controllerDialog .controller-step.is-running .step-grip {
+  opacity: 1;
+  font-size: 0;
+}
+#controllerDialog .controller-step.is-running .step-grip::after {
+  content: '▶';
+  font-size: 12px;
+}
+#controllerDialog #controllerStepList .controller-step.b2-action-in-hand {
+  display: none;
+}
+#controllerDialog .b2-action-drag-slot {
+  background: var(--controller-selected);
+  border: 1px dashed var(--controller-secondary);
+  border-radius: 10px;
+}
+#controllerDialog .b2-action-drag-proxy {
+  background: var(--dialog-ink);
+  color: var(--dialog-paper);
+  height: 45px;
+  line-height: 45px;
+  font-size: 13px;
+  border-radius: 10px;
+}
+#controllerDialog #addControllerAction {
+  border: 1px dashed var(--controller-border);
+  background: var(--dialog-paper);
+  height: 34px;
+  flex: none;
+  color: var(--dialog-ink);
+}
+#controllerDialog #controllerActions {
+  display: flex;
+  min-height: 0;
+  min-width: 0;
+}
+#controllerDialog #controllerActions .controller-action {
+  flex: 1;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  margin: 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+#controllerDialog .controller-edit-heading {
+  padding: 16px 22px 12px;
+}
+#controllerDialog .controller-edit-heading > div {
+  display: flex;
+  gap: 6px;
+}
+#controllerDialog #controllerActions button {
+  min-width: 0;
+  padding: 0 11px;
+  height: 30px;
+  font-size: 12px;
+  color: var(--dialog-ink);
+  box-shadow: none;
+}
+#controllerDialog #controllerActions :is([data-up-action], [data-down-action], [data-remove-condition]) {
+  font-size: 15px;
+  width: 30px;
+  padding: 0;
+}
+#controllerDialog #controllerActions :is([data-remove-action], [data-remove-condition]):hover {
+  color: var(--controller-error);
+}
+#controllerDialog #controllerActions button:not(:disabled):hover,
+#controllerDialog #addControllerAction:not(:disabled):hover {
+  background: var(--controller-selected);
+  border-color: var(--controller-border);
+}
+#controllerDialog .controller-fields {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  min-height: 0;
+  padding: 2px 22px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 15px;
+}
+#controllerDialog .controller-fields > * {
+  flex: none;
+}
+#controllerDialog.v13-dialog .b2-action-core {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(110px, 1fr);
+  gap: 14px;
+  padding: 0;
+}
+#controllerDialog [data-command-field] {
+  min-width: 0;
+}
+#controllerDialog .controller-command-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 6px;
+  margin-bottom: 6px;
+}
+#controllerDialog #controllerForm [data-field='keep'] {
+  flex-direction: row;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  width: auto;
+  white-space: nowrap;
+  border-radius: 4px;
+}
+#controllerDialog #controllerForm [data-field='keep'] input {
+  width: 15px;
+  height: 15px;
+  flex: none;
+  padding: 0;
+  margin: 0;
+  cursor: pointer;
+}
+#controllerDialog #controllerForm [data-field='keep']:hover,
+#controllerDialog #controllerForm [data-field='keep']:has(:checked) {
+  color: var(--dialog-ink);
+  background: var(--controller-selected);
+}
+#controllerDialog [data-field='keep']:has(:focus-visible) {
+  outline: 2px solid var(--dialog-ink);
+  outline-offset: 2px;
+}
+#controllerDialog #controllerForm [data-field='keep'] input:focus {
+  box-shadow: none;
+  outline: none;
+}
+#controllerDialog .controller-wait {
+  display: none;
+  font-size: 13px;
+  color: var(--dialog-ink);
+  background: var(--dialog-soft);
+  border-radius: 8px;
+  padding: 0 10px;
+  line-height: 35px;
+}
+#controllerDialog #controllerForm [data-command-field]:has([data-field='keep'] :checked) .controller-wait {
+  display: block;
+}
+#controllerDialog #controllerForm [data-command-field]:has([data-field='keep'] :checked) .controller-wait ~ * {
+  display: none;
+}
+#controllerDialog #controllerForm [data-field='position'] {
+  display: flex;
+  gap: 3px;
+  padding: 3px;
+  height: 35px;
+  background: var(--dialog-soft);
+  border: 1px solid var(--controller-border);
+  border-radius: 8px;
+}
+#controllerDialog #controllerForm [data-field='position'] label {
+  flex: 1;
+  position: relative;
+  cursor: pointer;
+}
+#controllerDialog #controllerForm [data-field='position'] input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+#controllerDialog #controllerForm [data-field='position'] label span {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  border-radius: 5px;
+  font-size: 13px;
+  color: var(--dialog-ink);
+}
+#controllerDialog #controllerForm [data-field='position'] label:hover span {
+  background: var(--controller-selected);
+}
+#controllerDialog #controllerForm [data-field='position'] input:checked + span {
+  background: var(--dialog-ink);
+  color: var(--dialog-paper);
+  font-weight: 550;
+}
+#controllerDialog #controllerForm [data-field='position'] input:focus-visible + span {
+  outline: 2px solid var(--dialog-ink);
+  outline-offset: 1px;
+}
+#controllerDialog .controller-no-command {
+  font-size: 12px;
+  line-height: 35px;
+  color: var(--controller-secondary);
+}
+#controllerDialog .controller-until {
+  border-top: 1px solid var(--dialog-line);
+  padding-top: 15px;
+  margin-top: 3px;
+}
+#controllerDialog .controller-until > strong {
+  margin-right: auto;
+}
+#controllerDialog #controllerForm .controller-until label {
+  flex-direction: row;
+  align-items: center;
+  white-space: nowrap;
+  gap: 6px;
+}
+#controllerDialog #controllerForm .controller-until select {
+  height: 30px;
+  font-size: 12px;
+}
+#controllerDialog .controller-conditions {
+  display: grid;
+  gap: 12px;
+}
+#controllerDialog .controller-condition {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px 14px;
+  align-items: end;
+  position: relative;
+}
+#controllerDialog .condition-fields {
+  display: contents;
+}
+#controllerDialog .controller-condition:has([data-field='comparison']) {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+#controllerDialog .controller-condition:has([data-field='comparison']) label {
+  grid-column: span 2;
+}
+#controllerDialog
+  .controller-condition:is([data-kind='position'], [data-kind='probe-pressure'])
+  :is(> label, .controller-source) {
+  grid-column: span 3;
+}
+#controllerDialog .controller-condition small {
+  grid-column: 1/-1;
+  color: var(--controller-secondary);
+}
+#controllerDialog .controller-conditions:has(> :nth-child(2)) .controller-condition {
+  background: var(--dialog-soft);
+  padding: 12px 46px 14px 14px;
+  border: 1px solid var(--dialog-line);
+  border-radius: 10px;
+}
+#controllerDialog [data-remove-condition] {
+  position: absolute;
+  right: 9px;
+  top: 11px;
+}
+#controllerDialog #controllerProgress {
+  border-top: 1px solid var(--dialog-line);
+  padding: 0;
+  margin: 0;
+  max-height: 34%;
+  overflow: auto;
+}
+#controllerDialog #controllerProgress summary {
+  padding: 9px 22px;
+  display: flex;
+  gap: 16px;
+  cursor: pointer;
+  align-items: center;
+  margin: 0;
+}
+#controllerDialog #controllerProgress summary span {
+  flex: 1;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  color: var(--controller-secondary);
+  font-weight: 400;
+}
+#controllerDialog #controllerRuntime {
+  display: grid;
+  gap: 10px;
+  padding: 0 22px 12px;
+}
+#controllerDialog #controllerRuntime p {
+  margin: 0;
+  color: var(--dialog-ink);
+  font-size: 12px;
+}
+#controllerDialog .v13-dialog-footer {
+  padding: 12px 22px;
+}
+#controllerDialog #controllerMessage {
+  flex: 1;
+  display: block;
+  margin: 0;
+  color: var(--controller-secondary);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  max-height: 4.5em;
+  overflow: auto;
+}
+#controllerDialog #controllerMessage.is-error {
+  color: var(--controller-error);
+}
+#controllerDialog .v13-dialog-footer button {
+  white-space: nowrap;
+}
+#controllerDialog .v13-dialog-footer #saveController {
+  color: var(--dialog-ink);
+  background: var(--dialog-paper);
+  border: 1px solid var(--controller-border);
+}
+@media (max-height: 740px), (max-width: 860px) {
+  #controllerDialog .controller-setup {
+    padding: 10px 16px 12px;
+  }
+  #controllerDialog .controller-workspace aside {
+    padding: 12px;
+  }
+  #controllerDialog .controller-edit-heading {
+    padding: 10px 16px 6px;
+  }
+  #controllerDialog .controller-fields {
+    padding: 4px 16px 13px;
+    gap: 10px;
+  }
+  #controllerDialog .controller-until {
+    padding-top: 9px;
+  }
+  #controllerDialog .v13-dialog-footer {
+    padding: 10px 16px;
+  }
+}

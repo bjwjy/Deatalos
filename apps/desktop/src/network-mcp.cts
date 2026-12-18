@@ -21,6 +21,7 @@ const versions = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const maximumFrameBytes = 1024 * 1024;
 const liveMethods = [
   'view_read',
+  'screenshot',
   'view_navigate',
   'diagnose',
   'diagnostic_locate',
@@ -49,6 +50,22 @@ const liveMethods = [
   'curve_history',
 ];
 const liveDescriptions: Readonly<Record<string, string>> = {
+  record_start:
+    '仅在用户允许录制的已连接工程启动无声录制。带当前 base 和幂等 operationKey，takeName 为镜头名。用 record_status 核实实际规格。',
+  record_status: '按 recordingId 查询本次录制状态、实际规格与文件回执。',
+  record_stop: '按 recordingId 停止并完成录制，须核实最终回执。',
+  record_mark: '在当前录制时间线上写入文字标记。',
+  camera_move: '带当前 base 调整临时画布视角。anchor 为归一化屏幕坐标，durationMs 为 0 时立即切换。',
+  camera_status: '按 motionId 查询镜头运动结果。',
+  camera_cancel: '按 motionId 取消运动，可恢复原视角。',
+  camera_preset: '带当前 base 保存、列出、应用或删除会话内临时镜头预设。',
+  ui_locate: '只读定位可见面板、元件或参数，返回位置，不能点击。',
+  shot_play: '在指定录制中执行受限镜头步骤，带当前 base。等待条件只观察状态，不会推进仿真。',
+  shot_status: '按 shotId 查询镜头步骤进度或中断原因。',
+  shot_cancel: '按 shotId 取消镜头编排，可恢复原视角。',
+  demo_panel: '带当前 base 展示、聚焦或关闭指定演示面板，不能确认操作。',
+  screenshot:
+    '截取已连接工程的工作台可见区域（含应用内弹窗），返回 PNG 图片。input 传 {}。只读，不截取桌面或其他窗口。',
   view_read: '读取画布当前临时视图与工程持久viewport及base，不修改工程。',
   view_navigate:
     '带当前base执行临时fit或明确viewport，只改变相机，不保存、不置脏。持久视图改用preview命令{kind:viewport,centerX,centerY,zoom}，检查布局差异并在工作台确认，可一次撤销；已有手动fit会保存置脏，不能混称只读。',
@@ -105,8 +122,13 @@ const project = { type: 'string', minLength: 1, maxLength: 80, description: '配
 async function toolsFor(root: string, includeOpen: boolean) {
   const receipts = new McpProjectReceipts();
   const { multiCircuitGuidance } = await import('@hyd/project-io');
-  const { NetworkTools, networkToolCatalogDefinition, networkToolCommandLimit, parseNetworkToolRequest } =
-    await import('@hyd/application');
+  const {
+    NetworkTools,
+    networkShootMethods,
+    networkToolCatalogDefinition,
+    networkToolCommandLimit,
+    parseNetworkToolRequest,
+  } = await import('@hyd/application');
   const drawingInstructions =
     '【建议】' +
     multiCircuitGuidance +
@@ -162,7 +184,8 @@ async function toolsFor(root: string, includeOpen: boolean) {
     ...envelopes.flatMap((item) => {
       const literal = item.properties.method;
       const method = jsonObject(literal) ? literal.const : null;
-      if (typeof method !== 'string' || !liveMethods.includes(method)) return [];
+      if (typeof method !== 'string' || (!liveMethods.includes(method) && !networkShootMethods.includes(method)))
+        return [];
       return [
         {
           name: 'hydraulic_live_' + method,
@@ -176,6 +199,8 @@ async function toolsFor(root: string, includeOpen: boolean) {
             method === 'export_batch_prepare' ||
             method === 'export_batch_retry' ||
             method === 'file_cancel' ||
+            (networkShootMethods.includes(method) &&
+              !['record_status', 'camera_status', 'shot_status', 'ui_locate'].includes(method)) ||
             ['view_navigate', 'diagnose', 'diagnostic_locate', 'settings_prepare', 'settings_cancel'].includes(method)
               ? { destructiveHint: method === 'simulate' }
               : { readOnlyHint: true },
@@ -355,9 +380,23 @@ async function serve(root: string, includeOpen: boolean) {
                 ? mcpFailure('PROJECT_NOT_FOUND', '未找到所选工程目录或文件。')
                 : mcpFailure('MCP_OPERATION_FAILED', '工程读取或实时请求未完成，请核对工作区和目标工程。');
       }
+      const images = [];
+      if (params.name === 'hydraulic_live_screenshot' && result.ok === true) {
+        const frame = 'value' in result ? result.value : undefined;
+        if (
+          jsonObject(frame) &&
+          frame.mimeType === 'image/png' &&
+          typeof frame.data === 'string' &&
+          frame.data.startsWith('iVBORw0KGgo')
+        ) {
+          const { data, ...metadata } = frame;
+          images.push({ type: 'image', mimeType: frame.mimeType, data });
+          result = { ...result, value: metadata };
+        } else result = mcpFailure('SCREENSHOT_INVALID', '工作台未返回有效的 PNG 图片。');
+      }
       await writeRpc(id, {
         result: {
-          content: [{ type: 'text', text: JSON.stringify(result) }],
+          content: [{ type: 'text', text: JSON.stringify(result) }, ...images],
           structuredContent: result,
           isError: result.ok !== true,
         },

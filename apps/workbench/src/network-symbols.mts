@@ -1,4 +1,17 @@
 import {
+  dividerDrawing,
+  intensifierDrawing,
+  reliefDrawing,
+  squarePilotCheck,
+  sequenceDrawing,
+  shockMakeupDrawing,
+  shuttleDrawing,
+  unloadingDrawing,
+  threeWayFlowDrawing,
+  twoWayFlowDrawing,
+  pressureSwitchDrawing,
+} from './network-hydraulic-symbols.mjs';
+import {
   networkComponentPresentationBounds,
   networkValveCellWidth,
   networkPortLabelPosition,
@@ -8,6 +21,7 @@ import { networkComponentNameTextWidth } from '@hyd/application';
 import { directionalValveSpec, networkValvePaths, networkValveFunction } from '@hyd/domain';
 import { directionalCellPaths, directionalDriveSymbols } from './network-valve-symbols.mjs';
 import { controllerSymbol } from './network-controller-symbols.mjs';
+import { motorRotor } from './network-motor-motion.mjs';
 import {
   networkDefinition,
   networkPortActive,
@@ -39,34 +53,21 @@ const arrow = (x1: number, y1: number, x2: number, y2: number): string => {
     s = Math.sin(a);
   return `<path data-flow-arrow="true" d="M${x1} ${y1}L${x2} ${y2}m${-7 * c + 4 * s} ${-7 * s - 4 * c}L${x2} ${y2}l${-7 * c - 4 * s} ${-7 * s + 4 * c}"/>`;
 };
-function pilotCheckSymbol(external: boolean): string {
+function reducingSymbol(): string {
+  const senseY = 30;
   return (
-    '<g data-pressure-control="pilot-check" data-drain="' +
-    (external ? 'external' : 'internal') +
-    '" data-free-flow="A-B">' +
-    '<path d="M0 45V18M0 -14V-45M-12 6L0 16L12 6"/><circle cy="-5" r="8"/>' +
-    '<path d="M-60 0H-44V24H-34" stroke-dasharray="4 3"/>' +
-    '<path data-pilot-actuator="true" d="M-34 16H-16V32H-34ZM-16 24H0V9M-4 13L0 8L4 13"/>' +
-    '<path fill="#354b62" stroke="none" d="M-31 20L-23 24L-31 28Z"/>' +
-    (external ? '<path data-external-drain="true" d="M-16 28H60" stroke-dasharray="4 3"/>' : '') +
-    '</g>'
-  );
-}
-function pressureControlSymbol(sequence: boolean): string {
-  const senseY = sequence ? -30 : 30;
-  return (
-    '<g data-pressure-control="' +
-    (sequence ? 'sequence' : 'reducing') +
-    '"><rect x="-18" y="-20" width="36" height="40"/><path d="M0 -45V-20M0 20V45M18 0H25L30 -7L37 7L44 -7L51 7L58 0"/>' +
+    '<g data-pressure-control="reducing"><rect x="-18" y="-20" width="36" height="40"/><path d="M0 -45V-20M0 20V45M18 0H25L30 -7L37 7L44 -7L51 7L58 0"/>' +
     '<path d="M0 ' +
     senseY +
     'H-34V0H-18M42 9V30H70" stroke-dasharray="4 3"/>' +
-    arrow(sequence ? -8 : 0, -14, sequence ? 8 : 0, 14) +
+    arrow(0, -14, 0, 14) +
     arrow(31, 16, 51, -16) +
     '</g>'
   );
 }
 type SymbolContext = {
+  readonly canvasRotor: boolean;
+  readonly liveMotor: boolean;
   readonly component: NetworkComponent;
   readonly state: NetworkState | undefined;
   readonly center: string | null;
@@ -97,15 +98,40 @@ function teachingCylinderSymbol({ component, state }: SymbolContext): string {
     `<g data-piston-source="${state?.kind === 'cylinder' ? 'kernel' : 'unavailable'}" transform="translate(${x} 0)"><path data-piston="true" d="M-3 -22H3V22H-3Z"/><path data-rod="true" d="M3 -4H120V4H3Z${dualRod ? 'M-3 -4H-120V4H-3Z' : ''}"/></g></g>`
   );
 }
-function limitedRotarySymbol({ component, state }: SymbolContext): string {
-  const angle = state?.kind === 'motor' ? (state.angleRad * 180) / Math.PI : 0;
+function rotaryStops(travel: number, returnPort: boolean): string {
+  const half = travel / 2;
+  const radius = 42;
+  const point = (angle: number, radius: number) =>
+    `${(radius * Math.sin(angle)).toFixed(4)} ${(-radius * Math.cos(angle)).toFixed(4)}`;
+  // Leave a gap where the angular scale passes behind an oil line.
+  const crossings = [Math.PI - Math.asin(37 / radius)];
+  if (returnPort) crossings.push(Math.acos(-38 / radius), Math.PI);
+  const arc = (start: number, end: number) =>
+    end > start ? `M${point(start, radius)}A42 42 0 0 1 ${point(end, radius)}` : '';
+  let right = '';
+  let start = 0;
+  for (const crossing of crossings) {
+    right += arc(start, Math.min(half, crossing - 0.13));
+    start = crossing + 0.13;
+  }
+  right += arc(start, half);
+  const stop = (angle: number) => `M${point(angle, 40)}L${point(angle, 44)}`;
+  const headSize = Math.min(1, travel * 3);
+  const head = `<path transform="rotate(${(half * 180) / Math.PI}) translate(0 -42) scale(${headSize})" d="M-5 -3L0 0L-5 3"/>`;
+  return `<g data-rotary-travel-rad="${travel}" stroke="#61798c"><path d="${right}"/><path transform="scale(-1 1)" d="${right}"/><path d="${stop(-half)}${stop(half)}"/>${head}</g>`;
+}
+
+function limitedRotarySymbol({ component, state, canvasRotor }: SymbolContext): string {
+  const travel = component.parameters.geometry?.angularTravelRad ?? Math.PI / 2;
+  const angle = state?.kind === 'motor' ? (state.angleRad * 180) / Math.PI : (travel * 90) / Math.PI;
+  const marker = canvasRotor ? ' data-live-rotor="limited"' : '';
+  const returnPort = networkPortActive(component, 'T');
   return (
     '<g data-limited-rotary="true"><circle r="28"/><path d="M-55 28H-37V0H-28M55 28H37V0H28"/>' +
-    '<path fill="#354b62" d="M-25 -7V7L-13 0ZM25 -7V7L13 0Z"/><path d="M-28 -31Q0 -53 28 -31m-7 -1l7 1 -2 -7M-32 -33l8 6M24 -27l8 -6"/>' +
-    (networkPortActive(component, 'T')
-      ? '<path data-rotary-protection="true" d="M-37 28V38H37V28M0 38V54" stroke-dasharray="4 3"/>'
-      : '') +
-    `<g data-rotor-source="${state?.kind === 'motor' ? 'kernel' : 'unavailable'}" transform="rotate(${angle})"><circle r="3"/><path d="M0 -3V-17"/></g></g>`
+    '<path fill="#354b62" d="M-25 -7V7L-13 0ZM25 -7V7L13 0Z"/>' +
+    rotaryStops(travel, returnPort) +
+    (returnPort ? '<path data-rotary-protection="true" d="M-37 28V38H37V28M0 38V54" stroke-dasharray="4 3"/>' : '') +
+    `<g transform="rotate(${(-travel * 90) / Math.PI})"><g${marker} data-rotor-source="${canvasRotor || state?.kind === 'motor' ? 'kernel' : 'unavailable'}" transform="rotate(${angle})"><circle r="3"/><path d="M0 -3V-17"/></g></g></g>`
   );
 }
 const renderers: Readonly<Record<string, (context: SymbolContext) => string>> = Object.freeze({
@@ -119,42 +145,21 @@ const renderers: Readonly<Record<string, (context: SymbolContext) => string>> = 
     '<g data-return-filter="true"><path d="M-45 0H-23M23 0H45M-23 0L0 -23L23 0L0 23Z"/><path d="M0 -21V21" stroke-dasharray="4 3"/></g>',
   'differential-pressure-gauge': () =>
     '<g data-differential-pressure-gauge="true"><circle r="25"/><path d="M-32 42V30L-16 19M32 42V30L16 19M-11 9L11 -11M3 -11H11V-3"/><text y="-5" x="-15" stroke="none" fill="#354b62" font-size="10">Δp</text></g>',
-  'flow-divider-combiner': () =>
-    '<g data-flow-divider-combiner="true"><rect x="-38" y="-24" width="76" height="48"/><path d="M-25 -45V-12L0 12L25 -12V-45M0 12V45M-25 -6L-15 -17M15 -17L25 -6M-19 1L-9 -10M9 -10L19 1"/><path d="M-25 14H-14M14 14H25" stroke-dasharray="3 2"/></g>',
+  'flow-divider-combiner': () => dividerDrawing(false),
   'adjustable-pressure-switch': ({ component }) =>
-    component.pressureSwitchOutput?.mode === 'analog'
-      ? '<g data-adjustable-pressure-switch="true" data-pressure-symbol="analog"><rect x="-32" y="-23" width="64" height="48"/><path d="M0 44V25M-22 10V-15M-22 10H22M-18 5H-10L12 -11H22M22 -7H32"/></g>'
-      : '<g data-adjustable-pressure-switch="true" data-pressure-symbol="switch"><rect x="-32" y="-23" width="64" height="48"/><path d="M0 44V25M0 25V9M-12 9H12M-32 -7H-16L10 -15M15 -7H32M11 5L15 1L19 5L23 1L28 5M24 12L36 0M29 0H36V7"/></g>',
-  'pilot-unloading-valve': () =>
-    '<g data-pilot-unloading-valve="true"><rect x="-39" y="-25" width="78" height="50"/><path d="M-22 44V25M22 44V25M-22 18V6M-29 6H-15M22 18V6M15 6H29M-32 -8H28M20 -15L28 -8L20 -1M39 0H43L46 -6L50 6L54 0M42 11L55 -9M48 -9H55V-2"/><path d="M-57 0H-39" stroke-dasharray="4 3"/></g>',
-  'synchronizing-flow-divider': () =>
-    '<g data-synchronizing-flow-divider="true"><rect x="-42" y="-25" width="84" height="50"/><path d="M-25 -45V-12L0 12L25 -12V-45M0 12V45M-25 -6L-15 -17M15 -17L25 -6M-19 1L-9 -10M9 -10L19 1M-25 -20H-34V18H34V-20H25M0 18V12M-39 2L-29 -7M29 -7L39 2"/><path d="M-28 11H-14M14 11H28" stroke-dasharray="3 2"/></g>',
-  'three-way-flow-control': () =>
-    '<g data-three-way-flow-control="true"><rect x="-37" y="-23" width="76" height="46"/>' +
-    '<path d="M-22 48V7M-22 -7V-48M23 16V48M-22 16H23M-31 -7L-22 0L-31 7M-13 -7L-22 0L-13 7M-35 11L-10 -13M39 2H44L48 -4L52 8L56 -4L61 2"/>' +
-    arrow(23, 14, 23, 21) +
-    '<path d="M-22 -35H23V-23" stroke-dasharray="4 3"/></g>',
-  'shock-makeup-valve': () =>
-    '<g data-shock-makeup-valve="true"><rect x="-61" y="-28" width="122" height="56" stroke-dasharray="5 3"/>' +
-    '<path d="M-34 -48V-18H-52V18H52V-18H34V-48M-34 -18H-16V18M34 -18H16V18M0 18V48"/>' +
-    arrow(-52, -11, -52, 11) +
-    arrow(52, -11, 52, 11) +
-    '<path d="M-48 -5l4 4 4 -4 4 4M48 -5l-4 4 -4 -4 -4 4M-22 4L-16 -2L-10 4M10 4L16 -2L22 4"/>' +
-    '<circle cx="-16" cy="7" r="3"/><circle cx="16" cy="7" r="3"/></g>',
-  'pressure-intensifier': () =>
-    '<g data-pressure-intensifier="true"><path d="M-26 48V24M26 48V24M0 -26V-48M-41 24V-6H-17V-26H17V-6H41V24Z"/>' +
-    '<path d="M-41 6H41M-17 -12H17M0 -12V24M-35 32L-25 24M25 24L35 32"/>' +
-    arrow(0, -32, 0, -43) +
-    '</g>',
+    pressureSwitchDrawing(component.pressureSwitchOutput?.mode === 'analog'),
+  'pilot-unloading-valve': unloadingDrawing,
+  'synchronizing-flow-divider': () => dividerDrawing(true),
+  'three-way-flow-control': threeWayFlowDrawing,
+  'shock-makeup-valve': shockMakeupDrawing,
+  'pressure-intensifier': ({ component }) => intensifierDrawing(component.parameters.outletRelief?.enabled === 1),
   'dynamic-controller': ({ component }) => controllerSymbol(component.controllerColor ?? 1),
   'manual-shutoff': () =>
     '<g data-manual-shutoff="true"><path d="M-45 0H-16M16 0H45M-16 -12L16 12V-12L-16 12ZM0 0V-23M-13 -23H13"/></g>',
-  'shuttle-valve': () =>
-    '<g data-hydraulic-shuttle="true"><path d="M-45 0H-29M29 0H45M0 -42V-18"/><rect x="-29" y="-18" width="58" height="36"/><path d="M-21 -10L-13 0L-21 10M21 -10L13 0L21 10"/><circle r="6"/></g>',
+  'shuttle-valve': shuttleDrawing,
   'two-pressure-valve': () =>
     '<g data-hydraulic-and="true"><path d="M-45 0H-29M29 0H45M0 -42V-18"/><rect x="-29" y="-18" width="58" height="36"/><path d="M-22 -8H-14V8H-22M22 -8H14V8H22"/><text text-anchor="middle" y="6" font-size="16" fill="#354b62" stroke="none">&amp;</text></g>',
-  'pilot-check-close': () =>
-    '<g data-pilot-close="true"><path d="M0 45V18M0 -14V-45M-12 6L0 16L12 6"/><circle cy="-5" r="8"/><path d="M60 -22H33" stroke-dasharray="4 3"/><path d="M33 -30H16V-14H33ZM16 -22H7L0 -15M0 -20V-15H5"/><path fill="#354b62" stroke="none" d="M28 -26L20 -22L28 -18Z"/></g>',
+  'pilot-check-close': () => squarePilotCheck('close'),
   'pressure-reducing-relieving': () =>
     '<g data-reducing-relieving="true" transform="translate(22 0)"><path d="M-31 49V20M-13 49V20M-31 -49V-20M44 0H50L55 -7L62 7L69 -7L76 0"/><path d="M-31 -34H-58V0H-44" stroke-dasharray="4 3"/><rect x="-44" y="-20" width="88" height="40"/><path d="M0 -20V20M-13 20V10M-19 10H-7M13 20V10M7 10H19"/>' +
     arrow(-31, 18, -31, -18) +
@@ -165,26 +170,27 @@ const renderers: Readonly<Record<string, (context: SymbolContext) => string>> = 
     return '<path d="M0 -30V8M-25 -15V20H25V-15M-20 10H20"/>';
   },
   pump: () => '<circle r="26"/><path d="M0 -42V-26M0 26V42"/><path fill="#354b62" d="M-8 -7H8L0 -22Z"/>',
-  motor: ({ state }) => {
+  motor: ({ state, liveMotor, canvasRotor }) => {
     const angle = state?.kind === 'motor' ? (state.angleRad * 180) / Math.PI : 0;
-    return `<circle r="30"/><path d="M-55 30H-38V0H-30M55 30H38V0H30"/><path fill="#354b62" d="M-27 -8V8L-13 0ZM27 -8V8L13 0Z"/><g data-rotor-source="${state?.kind === 'motor' ? 'kernel' : 'unavailable'}" transform="rotate(${angle})"><path d="M0 -11V11M-11 0H11"/></g>`;
+    const speed = liveMotor && state?.kind === 'motor' ? state.angularSpeedRadPerS : undefined;
+    return (
+      '<circle r="30"/><path d="M-55 30H-38V0H-30M55 30H38V0H30"/><path fill="#354b62" d="M-27 -8V8L-13 0ZM27 -8V8L13 0Z"/>' +
+      motorRotor(angle, speed, state?.kind === 'motor', canvasRotor)
+    );
   },
   'check-valve': () => {
     return '<g data-free-flow="A-B"><path d="M0 36V15M0 -15V-36M-13 5L0 15L13 5"/><circle cy="-3" r="8"/></g>';
   },
-  'pilot-check': ({ component }) => pilotCheckSymbol(component.definition.id !== 'teaching:pilot-check-internal'),
-  'pressure-reducing': () => pressureControlSymbol(false),
-  'sequence-valve': () => pressureControlSymbol(true),
+  'pilot-check': ({ component }) =>
+    squarePilotCheck(component.definition.id === 'teaching:pilot-check-internal' ? 'internal' : 'external'),
+  'pressure-reducing': reducingSymbol,
+  'sequence-valve': ({ component }) => sequenceDrawing((component.parameters.hydraulic?.reverseBypassAreaM2 ?? 0) > 0),
   counterbalance: () =>
     '<g data-load-control="counterbalance" data-free-flow="A-B" data-controlled-flow="B-A"><rect x="-18" y="-20" width="36" height="40"/><path d="M0 -50V-20M0 20V50M18 0H23L28 -7L35 7L42 -7L49 7L56 0M0 -35H63V-13M0 35H63V15M53 6L63 16L73 6"/><circle cx="63" cy="-4" r="7"/><path d="M0 -35H-34V-8H-18M-65 0H-44V8H-18" stroke-dasharray="4 3"/>' +
-    arrow(0, -14, 0, 14) +
+    '<path d="M-8 -20V15"/><path fill="#354b62" stroke="none" d="M-11 11L-8 20L-5 11Z"/>' +
     arrow(28, 17, 48, -17) +
     '</g>',
-  'pressure-compensated-flow': () =>
-    '<g data-load-control="pressure-compensated-flow" data-compensated-flow="P-A"><path d="M0 -50V-30M0 -8V50M-12 9Q6 21 -12 33M12 9Q-6 21 12 33"/><rect x="-18" y="-30" width="36" height="22"/><path d="M18 -20H24L29 -26L35 -14L41 -26L47 -14L53 -20M0 3H-34V-19H-18M0 38H59V-12H18" stroke-dasharray="4 3"/>' +
-    arrow(0, -26, 0, -12) +
-    arrow(-23, 39, 23, 2) +
-    '</g>',
+  'pressure-compensated-flow': twoWayFlowDrawing,
   throttle: () => {
     return '<path d="M0 36V-36M-13 -12Q7 0 -13 12M13 -12Q-7 0 13 12"/>' + arrow(-22, 24, 22, -24);
   },
@@ -195,16 +201,7 @@ const renderers: Readonly<Record<string, (context: SymbolContext) => string>> = 
       '</g>'
     );
   },
-  relief: ({ component }) => {
-    return (
-      '<rect x="-18" y="-20" width="36" height="40"/><path d="M-18 0H-32V-28H0" stroke-dasharray="4 3"/><path d="M0 -36V-20M0 20V36M18 0H25L30 -7L37 7L44 -7L51 7L58 0"/>' +
-      (component.definition.id === 'teaching:pilot-relief'
-        ? '<path data-pilot-stage="true" d="M-32 -28H-58V8H-18M-58 8V34H0" stroke-dasharray="4 3"/><rect x="-69" y="-14" width="22" height="22"/>'
-        : '') +
-      arrow(0, -14, 0, 14) +
-      arrow(31, 16, 51, -16)
-    );
-  },
+  relief: ({ component }) => reliefDrawing(component.definition.id === 'teaching:pilot-relief'),
   accumulator: () =>
     '<g data-accumulator="gas-bladder"><path d="M-25 -20A25 25 0 0 1 25 -20V20A25 25 0 0 1 -25 20ZM0 45V48"/><path data-gas-separator="true" d="M-25 0Q-12 -12 0 0T25 0"/><path d="M-8 -28L8 -12M8 -28L-8 -12"/></g>',
   volume: () => {
@@ -283,7 +280,13 @@ export function networkSymbol(
   component: NetworkComponent,
   states: readonly NetworkState[] = [],
   controls: readonly NetworkControl[] = [],
-  annotation: { readonly labels: boolean; readonly details: boolean; readonly nameOffsetX?: number } = {
+  annotation: {
+    readonly labels: boolean;
+    readonly details: boolean;
+    readonly nameOffsetX?: number;
+    readonly liveMotor?: boolean;
+    readonly canvasRotor?: boolean;
+  } = {
     labels: true,
     details: true,
   },
@@ -301,17 +304,21 @@ export function networkSymbol(
         ? 'M'
         : 'O'
       : null;
-  let body: string;
   const renderer = renderers[component.typeId];
   if (!renderer) throw new Error('该元件尚无基础符号');
-  body = renderer({
+  let body = renderer({
     component,
+    canvasRotor: annotation.canvasRotor === true,
+    liveMotor: annotation.liveMotor === true,
     state,
     center,
     designPosition: control?.kind === 'position' ? control.positionId : undefined,
   });
-  if (definition.control === 'displacement')
-    body += '<path data-variable-displacement="true" d="M-32 32L32 -32M20 -30L32 -32L30 -20"/>';
+  if (definition.control === 'displacement') {
+    // At 45 degrees the radius-30 motor rim meets the shaft at (±21.21, ∓21.21).
+    const shaft = component.typeId === 'motor' ? 'M-32 32L-21.22 21.22M21.22 -21.22L32 -32' : 'M-32 32L32 -32';
+    body += `<path data-variable-displacement="true" d="${shaft}M20 -30L32 -32L30 -20"/>`;
+  }
   if (component.typeId === 'adjustable-pressure-switch')
     body += '<path d="M32 -7H54" stroke-dasharray="4 2" stroke="#6550a5"/>';
   if (component.externalMotorControl)

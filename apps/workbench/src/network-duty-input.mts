@@ -248,7 +248,6 @@ function collectDutyFields(
   return {
     request,
     issues: fields.issues,
-    selectionIssues: fields.selectionIssues,
     missingValves: fields.missingValves,
     dutyControls: fields.dutyControls,
     phaseElements,
@@ -406,13 +405,14 @@ export function readDutyInput(
   collectCombined?: (phases: readonly DutyPhase[]) => void,
 ): DutyInputResult {
   const fields = collectDutyFields(project, form, group, Boolean(collectCombined));
-  const { issues, selectionIssues, missingValves, request, dutyControls } = fields;
+  const { issues, missingValves, request, dutyControls } = fields;
   if (!collectCombined && (report ? issues.every((issue) => phaseOf(issue)) : !issues.length)) {
     inferMissingValves(project, fields, Boolean(report));
   }
   if (report) return readReportPhases(project, fields, report, collectCombined);
-  if (issues.length || missingValves.length)
-    return { kind: 'invalid', issues: selectionIssues.length ? issues : [...issues, ...missingValves], messages: [] };
+  // An empty valve selection requests inference. It is not an error while other inputs prevent inference.
+  if (issues.length) return { kind: 'invalid', issues, messages: [] };
+  if (missingValves.length) return { kind: 'invalid', issues: missingValves, messages: [] };
   const parsed = parseNetworkDutyRequest(request);
   if (parsed.ok) return { kind: 'ready', request: parsed.value };
   const fieldIssues: FormIssue[] = [];

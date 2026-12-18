@@ -5,6 +5,7 @@ import {
   networkToolBase,
   networkToolParameterChanges,
   parseNetworkToolRequest,
+  isShootRequest,
   parseServiceResult,
   type NetworkDraftSession,
   type NetworkToolRequest,
@@ -29,6 +30,8 @@ import type { createNetworkFormalExport } from './network-formal-export.mjs';
 import type { createNetworkRecovery } from './network-recovery.mjs';
 import type { NetworkRuntime } from './network-runtime-controller.mjs';
 import { element } from './network-dom.mjs';
+import { createShootSession } from './network-shoot-session.mjs';
+import type { ShootPanelHooks } from './network-shoot-camera.mjs';
 import { setupNetworkAiSettings } from './network-ai-settings.mjs';
 import { createAiCandidateNotices } from './network-ai-notices.mjs';
 import { createAiCandidateHistory } from './network-ai-candidate-history.mjs';
@@ -42,6 +45,8 @@ declare global {
       stop(): Promise<unknown>;
       lifecycle(input: unknown): Promise<boolean>;
       reply(input: unknown): Promise<boolean>;
+      recordEvent(input: unknown): void;
+      onRecording(callback: (input: unknown) => void): () => void;
       onRequest(callback: (input: unknown) => void): () => void;
       onCancel(callback: (input: unknown) => void): () => void;
       onDisabled(callback: () => void): () => void;
@@ -52,6 +57,7 @@ interface Credentials {
   readonly connectionId: string;
 }
 interface Hooks {
+  shootPanels: ShootPanelHooks;
   settings: ReturnType<typeof createNetworkAppSettings>;
   canvas: ReturnType<typeof createNetworkCanvas>;
   showDiagnostics(items: readonly DisplayDiagnostic[], source: string): void;
@@ -66,9 +72,9 @@ interface Hooks {
   commit(action: () => Result<true>): boolean;
   uid(prefix: string): string;
 }
-const fail = (code: string, message: string): Result<never> => ({
+const fail = (code: string, message: string, field = '/tools'): Result<never> => ({
   ok: false,
-  diagnostics: [diagnostic(code, '/tools', message)],
+  diagnostics: [diagnostic(code, field, message)],
 });
 /** Native bridge and transient presentation only. Protocol/proposal state lives in application NetworkTools. */
 export function createNetworkTools(hooks: Hooks) {
@@ -156,18 +162,13 @@ export function createNetworkTools(hooks: Hooks) {
     stamp = '',
     activeProposalId = '';
   const origins = new Map<string, string>();
+  const shooting = createShootSession(hooks, () => Boolean(credentials) && allowed);
   const filesByRequest = new Map<string, string>();
   const settingsByRequest = new Map<string, string>();
   const cancelled = new Set<string>(),
     proposalsByRequest = new Map<string, string>();
   const root = element('externalTools');
-  root.innerHTML = `<section id="aiConnection">
-      <h3>本机连接</h3>
-      <p id="toolConnectionSummary" role="status"></p>
-      <p class="muted ai-connection-note">通过 hydraulic MCP 连接已保存的文件夹工程。改图候选需要在工作台确认，切换工程后旧连接和待确认候选会退役。</p>
-      <button type="button" id="openAiControlSettings">AI 控制设置…</button>
-    </section>
-    <section id="aiCandidatePane">
+  root.innerHTML = `<section id="aiCandidatePane">
       <h3>修改候选</h3>
       <p id="aiCandidateEmpty" class="b3-result-state">没有待确认的修改。AI 提交的候选会在这里显示。</p>
       <p id="aiCandidateStatus" role="status" class="muted"></p>
@@ -243,16 +244,8 @@ export function createNetworkTools(hooks: Hooks) {
       else if (!folderReady()) status.textContent = 'AI 控制已开启，保存或打开文件夹工程后将自动连接。';
       else if (credentials) status.textContent = 'MCP 已连接当前工程。';
     }
-    element('toolConnectionSummary').textContent = status.textContent;
     element('retryAiConnection').hidden =
       busy || !(transition === 'stop-failed' || (allowed && folderReady() && !credentials));
-  }
-  function openAiSettings() {
-    const dialog = element('externalToolsDialog');
-    if (dialog instanceof HTMLDialogElement && dialog.open) dialog.close();
-    element('openAppSettings').click();
-    element('appSettingsTabs').querySelector<HTMLButtonElement>('[data-tab="ai-control"]')?.click();
-    toggle.focus();
   }
   quick.addEventListener('click', async () => {
     if (transition === 'stop-failed') {
@@ -265,7 +258,6 @@ export function createNetworkTools(hooks: Hooks) {
     if (allowed) syncBinding();
     else await stop();
   });
-  element('openAiControlSettings').addEventListener('click', openAiSettings);
   const source = (): NetworkToolSource => ({ runtime: hooks.runtime.runtime, diagnostics: hooks.diagnostics() });
   const history = createAiCandidateHistory({
     open: openProposal,
@@ -310,32 +302,33 @@ export function createNetworkTools(hooks: Hooks) {
     }
     return result;
   }
+  const manualOrigin = '手动 JSON 回路';
   const settings = setupNetworkAiSettings({
-    editor: hooks.editor,
-    base: () => networkToolBase(hooks.editor(), source()),
-    enabled: () => credentials !== null,
-    preview(input, origin) {
-      if (!credentials) return fail('TOOL_RETIRED', '请先允许AI操作。');
+    session: () => hooks.editor().documentSessionId,
+    preview(commands) {
       const parsed = parseNetworkToolRequest({
         protocol: 'HydraulicTools',
         version: 1,
         requestId: hooks.uid('local'),
         method: 'preview',
-        params: input,
+        params: { base: networkToolBase(hooks.editor(), source()), operation: 'edit', commands },
       });
       if (!parsed.ok) return parsed;
       const request = parsed.value;
       if (request.method !== 'preview' || request.params.operation !== 'edit')
-        return fail('TOOL_COMMAND_INVALID', '参数建议仅接受编辑操作。');
-      const allowed = ['parameter', 'project-parameter', 'initial-parameter', 'pipe-parameter'];
-      if (
-        request.params.commands.some(
-          (c) =>
-            !c || typeof c !== 'object' || !('kind' in c) || typeof c.kind !== 'string' || !allowed.includes(c.kind),
-        )
-      )
-        return fail('TOOL_COMMAND_INVALID', '参数建议仅接受已登记数值参数命令。');
-      const result = preview(hooks.editor(), request.params, hooks.uid('proposal'), origin);
+        return fail('TOOL_COMMAND_INVALID', '请选择生成回路操作。');
+      const kinds = new Set(['add-component', 'add-node', 'connect']);
+      if (!request.params.commands.length) return fail('TOOL_COMMAND_INVALID', '请至少填写一条命令。', '/commands');
+      for (const [index, command] of request.params.commands.entries()) {
+        const field = '/commands/' + index;
+        if (!command || typeof command !== 'object' || Array.isArray(command))
+          return fail('TOOL_COMMAND_INVALID', '命令必须是对象。', field);
+        if (!('kind' in command) || typeof command.kind !== 'string' || !kinds.has(command.kind))
+          return fail('TOOL_COMMAND_INVALID', '回路 JSON 只接受新增元件、节点和连线。', field + '/kind');
+      }
+      const id = hooks.uid('proposal');
+      const result = preview(hooks.editor(), request.params, id, manualOrigin);
+      if (result.ok) activeProposalId = id;
       render();
       if (result.ok) element('externalToolsDialog').dispatchEvent(new Event('show-ai-candidate'));
       return result;
@@ -343,6 +336,7 @@ export function createNetworkTools(hooks: Hooks) {
   });
   function disabled(message = '接口关闭，令牌和候选已退役。') {
     ++generation;
+    shooting.retire();
     credentials = null;
     if (transition !== 'stopping') transition = 'idle';
     void hooks.runtime.enqueue(hooks.runtime.pauseLimited);
@@ -449,7 +443,7 @@ export function createNetworkTools(hooks: Hooks) {
     syncBinding();
   });
   function acceptProposal(id: string) {
-    if (!credentials || !tools.pendingProposals.some((p) => p.id === id)) {
+    if ((!credentials && origins.get(id) !== manualOrigin) || !tools.pendingProposals.some((p) => p.id === id)) {
       showNetworkNotice('候选已退役，请重新读取并生成。');
       render();
       return;
@@ -679,6 +673,36 @@ export function createNetworkTools(hooks: Hooks) {
         !cancelled.has(id) &&
         hooks.editor() === editor;
       const maySimulate = active;
+      if (isShootRequest(request.value)) {
+        const q = request.value;
+        if (!active()) return reply(fail('TOOL_RETIRED', '授权或工程会话已结束。'));
+        if ('base' in q.params) {
+          const now = networkToolBase(editor, source()),
+            base = q.params.base;
+          if (
+            base.documentSessionId !== now.documentSessionId ||
+            base.revision !== now.revision ||
+            base.physicsRevision !== now.physicsRevision
+          )
+            return reply(fail('RESPONSE_STALE', '工程已变化，请重新读取视图。'));
+        }
+        // Waiting for visible panels must never block the simulation queue.
+        const result = await shooting.run(q, active);
+        return reply(active() ? result : fail('TOOL_RETIRED', '授权或工程会话已结束。'));
+      }
+      if (request.value.method === 'screenshot' && active()) {
+        // Wait for dialog transitions outside the simulation queue. Never wait for canvas animation.
+        const transitions = Array.from(document.querySelectorAll('dialog')).flatMap((dialog) =>
+          dialog
+            .getAnimations()
+            .filter((animation) => animation instanceof CSSTransition && animation.playState === 'running'),
+        );
+        if (transitions.length)
+          await Promise.race([
+            Promise.allSettled(transitions.map((animation) => animation.finished)),
+            new Promise<void>((done) => window.setTimeout(done, 350)),
+          ]);
+      }
       await hooks.runtime.enqueue(
         async () => {
           try {
@@ -693,6 +717,7 @@ export function createNetworkTools(hooks: Hooks) {
                 ok: true,
                 value: { ...tools.capabilities(), simulationControl: { authorized: maySimulate() } },
               };
+            else if (q.method === 'screenshot') result = { ok: true, value: editor.documentSessionId };
             else if (q.method === 'recovery_list') result = await hooks.recovery.summaries();
             else if (q.method === 'settings_read') result = settingsDialogs.read();
             else if (q.method === 'settings_prepare') {
@@ -722,7 +747,8 @@ export function createNetworkTools(hooks: Hooks) {
                 base.physicsRevision !== now.physicsRevision
               )
                 result = fail('RESPONSE_STALE', '工程已变化，未执行界面操作。');
-              else if (q.method === 'view_navigate')
+              else if (q.method === 'view_navigate') {
+                shooting.takeover('view_navigate');
                 result = hooks.canvas.navigateToolView(q.params.action)
                   ? {
                       ok: true,
@@ -733,7 +759,7 @@ export function createNetworkTools(hooks: Hooks) {
                       },
                     }
                   : fail('INTERACTION_BUSY', '画布手势或连接编辑尚未结束。');
-              else if (q.method === 'diagnose') {
+              } else if (q.method === 'diagnose') {
                 const checked = tools.diagnose(editor, source(), base);
                 if (!checked.ok) result = checked;
                 else {

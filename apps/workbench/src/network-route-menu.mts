@@ -66,6 +66,7 @@ export function setupNetworkRouteMenu(
     }
     canvas.selectRoute(id, target.dataset.part === 'bend' ? Number(target.dataset.index) : null);
     changed();
+    element('deleteRoute').toggleAttribute('disabled', canvas.connecting);
     intent = { owner, revision: owner.revision, id, point };
     menu.style.inset = 'auto';
     menu.style.margin = '0';

@@ -1,5 +1,4 @@
 import { element } from './network-dom.mjs';
-import { networkUiIcon } from './network-v13-icons.mjs';
 
 interface ActionDrag {
   readonly card: HTMLElement;
@@ -17,13 +16,11 @@ interface ActionDrag {
 export function setupNetworkControllerMotion(): void {
   const dialog = element('controllerDialog'),
     form = element('controllerForm');
-  const body = dialog.querySelector<HTMLElement>(':scope>.dialog-body');
-  if (!body) throw new Error('Controller scroll surface missing');
-  const viewport = body;
+  const viewport = element('controllerStepList');
   const reduced = matchMedia('(prefers-reduced-motion: reduce)');
   let drag: ActionDrag | undefined,
     frame = 0;
-  const cards = (list: HTMLElement) => [...list.querySelectorAll<HTMLElement>(':scope>.controller-action')];
+  const cards = (list: HTMLElement) => [...list.querySelectorAll<HTMLElement>(':scope>.controller-step')];
   const cancelAnimations = (list: HTMLElement) =>
     cards(list).forEach((card) => card.getAnimations().forEach((animation) => animation.cancel()));
   function rearrange(list: HTMLElement, change: () => void, moving?: HTMLElement): void {
@@ -43,85 +40,16 @@ export function setupNetworkControllerMotion(): void {
         });
     }
   }
-  function decorate(): void {
-    const list = document.getElementById('controllerActions');
-    if (!list) return;
-    list.classList.add('b2-action-list');
-    for (const [index, card] of cards(list).entries()) {
-      if (!card.classList.contains('b2-action-card')) {
-        card.classList.add('b2-action-card');
-        card.removeAttribute('style');
-        const legend = card.querySelector(':scope>legend');
-        legend?.remove();
-        const header = document.createElement('header');
-        header.className = 'b2-action-header';
-        header.tabIndex = 0;
-        header.setAttribute('aria-label', '拖动动作；上下方向键调整顺序');
-        const order = document.createElement('span');
-        order.className = 'b2-step-number';
-        header.append(order);
-        const title = card.querySelector<HTMLElement>(':scope>label:has([data-field="name"])');
-        if (title) {
-          title.classList.add('white-action-name');
-          header.append(title);
-        }
-        const buttons = document.createElement('div');
-        buttons.className = 'b2-card-order-buttons';
-        for (const [selector, text, label] of [
-          ['[data-up-action]', '↑', '上移动作'],
-          ['[data-down-action]', '↓', '下移动作'],
-          ['[data-remove-action]', '×', '删除动作'],
-        ]) {
-          const button = selector ? card.querySelector<HTMLButtonElement>(selector) : null;
-          if (!button) continue;
-          button.textContent = text || '';
-          button.setAttribute('aria-label', label || '');
-          button.classList.add('b2-icon-button');
-          buttons.append(button);
-        }
-        header.append(buttons);
-        card.prepend(header);
-        const core = document.createElement('div');
-        core.className = 'b2-action-core';
-        for (const label of card.querySelectorAll<HTMLElement>(
-          ':scope>label[data-command-field],:scope>label:has([data-field="timeout"])',
-        ))
-          core.append(label);
-        header.after(core);
-        const details = document.createElement('details');
-        details.className = 'b2-action-details';
-        const summary = document.createElement('summary');
-        summary.append('结束条件');
-        const count = document.createElement('span');
-        count.dataset.conditionSummary = '';
-        summary.append(count);
-        details.append(summary);
-        for (const node of card.querySelectorAll<HTMLElement>(
-          ':scope>label:has([data-field="mode"]),:scope>.controller-conditions,:scope>[data-add-condition]',
-        ))
-          details.append(node);
-        card.append(details);
-      }
-      const number = card.querySelector('.b2-step-number'),
-        text = String(index + 1).padStart(2, '0');
-      if (number && number.textContent !== text) number.textContent = text;
-      const up = card.querySelector<HTMLButtonElement>('[data-up-action]'),
-        down = card.querySelector<HTMLButtonElement>('[data-down-action]');
-      if (up) up.disabled = index === 0;
-      if (down) down.disabled = index === cards(list).length - 1;
-      const summary = card.querySelector<HTMLElement>('[data-condition-summary]');
-      const mode = card.querySelector<HTMLSelectElement>('[data-field="mode"] select')?.value;
-      const value = `${card.querySelectorAll('.controller-condition').length}项 · ${mode === 'any' ? '任一满足' : '全部满足'}`;
-      if (summary && summary.textContent !== value) summary.textContent = value;
-    }
-  }
   function finish(cancel = false): void {
     const current = drag;
     drag = undefined;
     cancelAnimationFrame(frame);
     if (!current) return;
     if (dialog.hasPointerCapture(current.pointerId)) dialog.releasePointerCapture(current.pointerId);
-    if (!current.preview) return;
+    if (!current.preview) {
+      if (!cancel && current.card.isConnected) current.card.click();
+      return;
+    }
     const { proxy, slot } = current.preview;
     proxy.remove();
     const active = form.contains(current.list) && current.card.parentElement === current.list;
@@ -140,9 +68,8 @@ export function setupNetworkControllerMotion(): void {
     dialog.style.removeProperty('--action-sort-height');
     if (!active) return;
     const changed = cards(current.list).some((card, index) => current.order[index] !== card);
-    if (!cancel && changed) form.dispatchEvent(new Event('change', { bubbles: true }));
+    if (!cancel && changed) current.card.dispatchEvent(new Event('controller-order', { bubbles: true }));
     current.header.focus({ preventScroll: true });
-    decorate();
   }
   function follow(): void {
     const current = drag;
@@ -151,7 +78,7 @@ export function setupNetworkControllerMotion(): void {
     const dialogBox = dialog.getBoundingClientRect();
     proxy.style.left = current.lastX - dialogBox.left - dialog.clientLeft + 'px';
     proxy.style.top = current.lastY - dialogBox.top - dialog.clientTop + 'px';
-    const listTop = current.list.getBoundingClientRect().top;
+    const listTop = current.list.getBoundingClientRect().top - current.list.scrollTop;
     const next = cards(current.list).find(
       (card) => card !== current.card && current.lastY < listTop + card.offsetTop + card.offsetHeight / 2,
     );
@@ -178,11 +105,11 @@ export function setupNetworkControllerMotion(): void {
       event.button !== 0 ||
       !event.isPrimary ||
       !(event.target instanceof Element) ||
-      event.target.closest('button,input,select,textarea')
+      !event.target.closest('.controller-step')
     )
       return;
-    const header = event.target.closest<HTMLElement>('.b2-action-header'),
-      card = header?.closest<HTMLElement>('.controller-action'),
+    const header = event.target.closest<HTMLElement>('.controller-step'),
+      card = header?.closest<HTMLElement>('.controller-step'),
       list = card?.parentElement;
     if (!header || !card || !list) return;
     finish(true);
@@ -211,10 +138,10 @@ export function setupNetworkControllerMotion(): void {
       const proxy = document.createElement('div');
       proxy.className = 'b2-action-drag-proxy';
       proxy.setAttribute('aria-hidden', 'true');
-      proxy.textContent =
-        current.header.querySelector<HTMLInputElement>('[data-field="name"] input')?.value.trim() || '新动作';
+      proxy.textContent = current.header.querySelector('strong')?.textContent || '新动作';
       proxy.style.width = Math.min(240, current.card.offsetWidth * 0.6) + 'px';
       const slot = document.createElement('div');
+      slot.style.height = current.card.offsetHeight + 'px';
       slot.className = 'b2-action-drag-slot';
       slot.setAttribute('aria-hidden', 'true');
       current.preview = { proxy, slot };
@@ -261,8 +188,8 @@ export function setupNetworkControllerMotion(): void {
       return;
     }
     const header =
-      event.target instanceof HTMLElement && event.target.matches('.b2-action-header') ? event.target : null;
-    const card = header?.closest<HTMLElement>('.controller-action'),
+      event.target instanceof HTMLElement && event.target.matches('.controller-step') ? event.target : null;
+    const card = header?.closest<HTMLElement>('.controller-step'),
       list = card?.parentElement;
     if (!header || !card || !list || !['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
     event.preventDefault();
@@ -277,16 +204,7 @@ export function setupNetworkControllerMotion(): void {
       if (items.indexOf(target) < index) list.insertBefore(card, target);
       else target.after(card);
     });
-    form.dispatchEvent(new Event('change', { bubbles: true }));
+    card.dispatchEvent(new Event('controller-order', { bubbles: true }));
     header.focus();
-    decorate();
   });
-  new MutationObserver(() => {
-    if (drag && !form.contains(drag.card)) finish(true);
-    decorate();
-  }).observe(form, { childList: true, subtree: true });
-  form.addEventListener('change', decorate);
-  decorate();
-  // Icon vocabulary is kept local/offline; no payload or dynamic remote markup is used.
-  element('saveController').insertAdjacentHTML('afterbegin', networkUiIcon('save'));
 }

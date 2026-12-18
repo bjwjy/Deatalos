@@ -1196,8 +1196,17 @@
 #statusPanels .c2-demand-results {
   border-top: 1px solid #e7e8eb;
 }
-#statusPanels .c1-card [data-shortcut-message] {
+#statusPanels #shortcutParameters [data-shortcut-message] {
   margin: 0;
+  color: var(--theme-panel-ink, var(--c1-ink));
+}
+#statusPanels #shortcutParameters input[data-incomplete-number]::placeholder {
+  color: var(--theme-field-ink, var(--c1-ink));
+  opacity: 0.85;
+}
+#statusPanels #shortcutParameters input:focus-visible {
+  outline: 2px solid var(--theme-field-ink, var(--c1-ink));
+  outline-offset: 1px;
 }
 #statusPanels .c1-card #shortcutParameters > strong {
   display: block;
@@ -1367,12 +1376,106 @@
 #curveTools #curve-preview[data-scope-dragging] {
   cursor: grabbing;
 }
+/* Screen traces and their legend share inks. Print preview retains its paper palette. */
+:is(#curveTools, #sidebarCurve) {
+  --plot-surface: #f6f9fa;
+  --plot-field: #ffffff;
+  --plot-card: #ffffff;
+  --plot-ink: #223b43;
+  --plot-muted: #4c636d;
+  --plot-grid: #dde6e9;
+  --plot-tick: #94a6aa;
+  --plot-zero: #859b9f;
+  --plot-main: #00796f;
+  --plot-compare: #b45625;
+}
+:root:not([data-plain-theme], [data-palette]) :is(#curveTools, #sidebarCurve) {
+  --plot-surface: #f3f6fb;
+  --plot-ink: #223851;
+  --plot-muted: #465e75;
+  --plot-grid: #dce5ef;
+  --plot-main: #116e91;
+  --plot-compare: #af5029;
+}
+:root[data-palette='oat'] :is(#curveTools, #sidebarCurve) {
+  --plot-surface: #f6f5ee;
+  --plot-field: #fffef9;
+  --plot-card: #fffef9;
+  --plot-ink: #344639;
+  --plot-muted: #556351;
+  --plot-grid: #e4e6d9;
+  --plot-tick: #a4ac98;
+  --plot-zero: #929e87;
+  --plot-main: #307356;
+  --plot-compare: #aa4926;
+}
+:root[data-palette='coral'] :is(#curveTools, #sidebarCurve) {
+  --plot-surface: #292a32;
+  --plot-field: #222630;
+  --plot-card: #303842;
+  --plot-ink: #f0f3f6;
+  --plot-muted: #c2ccd8;
+  --plot-grid: #393f4b;
+  --plot-tick: #64707d;
+  --plot-zero: #78889a;
+  --plot-main: #71ded0;
+  --plot-compare: #ffad86;
+}
+:is(#curveTools, #sidebarCurve) svg[data-curve-screen] {
+  font-variant-numeric: tabular-nums;
+}
+:is(#curveTools, #sidebarCurve) svg[data-curve-screen] [data-curve-path] {
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+#curveTools svg[data-curve-screen] [data-curve-path='1'] {
+  stroke-dasharray: 8 6;
+}
+#sidebarCurve #curve svg[data-curve-screen] text {
+  fill: var(--plot-muted);
+}
+#curveTools svg[data-curve-screen] [data-key-series] text:nth-of-type(2) {
+  font-weight: 600;
+}
+#curveTools:not([data-shortcut-view='preview']) #curve-frame {
+  background: var(--plot-surface);
+  border-color: var(--plot-grid);
+}
+#curveTools #curve-preview:focus-visible {
+  outline: 2px solid var(--plot-main);
+  outline-offset: -3px;
+  border-radius: 10px;
+}
+#curveTools:is([data-shortcut-view='chart'], [data-shortcut-view='export']) .shortcut-curve-legend {
+  color: var(--plot-ink);
+  align-items: center;
+  flex-wrap: wrap;
+  column-gap: 22px;
+  font-size: 12px;
+}
 #curveTools:is([data-shortcut-view='chart'], [data-shortcut-view='export']) .shortcut-curve-legend i {
-  background: #131313;
-  border-color: #ffe864;
+  width: 25px;
+  margin-right: 7px;
+  border-color: var(--plot-main);
 }
 #curveTools:is([data-shortcut-view='chart'], [data-shortcut-view='export']) .shortcut-curve-legend i[data-series='1'] {
-  border-color: #91d7f6;
+  border-color: var(--plot-compare);
+}
+#curveTools .shortcut-chart-details label,
+#curveTools .shortcut-curve-sources label,
+#curveTools #curve-scope-range {
+  color: var(--plot-muted);
+  font-variant-numeric: tabular-nums;
+}
+#curveTools .shortcut-chart-details input {
+  accent-color: var(--plot-main);
+}
+#curveTools #curveCompareControls label {
+  margin-bottom: 0;
+  min-width: 0;
+}
+#curveTools #curve-toolsStatus:empty {
+  display: none;
 }
 #curveTools:is([data-shortcut-view='chart'], [data-shortcut-view='export'], [data-shortcut-view='preview'])
   .v13-dialog-heading-icon {
@@ -1380,18 +1483,18 @@
 }
 #curveTools:is([data-shortcut-view='chart'], [data-shortcut-view='export'], [data-shortcut-view='preview'])
   .v13-dialog-header {
-  padding: 19px 23px;
+  min-height: 54px;
+  padding: 12px 21px;
 }
 #curveTools:is([data-shortcut-view='chart'], [data-shortcut-view='export'], [data-shortcut-view='preview'])
   .v13-dialog-body {
-  padding: 20px 24px;
+  padding: 12px 22px 16px;
   display: flex;
   flex-direction: column;
   flex: 1;
   min-height: 0;
-  overflow: hidden;
+  overflow: auto;
 }
-.shortcut-chart-info,
 .shortcut-chart-details,
 .shortcut-curve-sources,
 .shortcut-curve-legend,
@@ -1431,14 +1534,75 @@
   min-height: 24px;
   padding: 3px 8px;
   border-radius: 6px;
-  background: #f4f6f8;
+  background: var(--plot-surface);
+  color: var(--plot-ink);
+  font-variant-numeric: tabular-nums;
   visibility: hidden;
 }
 #curveTools[data-details-enabled='true'] .shortcut-curve-readout {
   visibility: visible;
 }
+/* Keep the legend and live sample together just above the trace on wide screens. */
+@media (min-width: 880px) {
+  #curveTools:is([data-shortcut-view='chart'], [data-shortcut-view='export'])
+    .b3-curve-layout
+    > .b3-pane:not(.b3-curve-settings) {
+    display: grid;
+    grid-template-columns: fit-content(48%) minmax(0, 1fr);
+    grid-template-rows: auto auto auto auto minmax(212px, 1fr) auto;
+    column-gap: 16px;
+  }
+  #curveTools:is([data-shortcut-view='chart'], [data-shortcut-view='export']) {
+    #curve-toolsStatus {
+      grid-area: 1 / 1 / 2 / -1;
+    }
+    #curveCompareControls {
+      grid-area: 2 / 1 / 3 / -1;
+    }
+    .curve-scope-toolbar {
+      grid-area: 3 / 1 / 4 / -1;
+    }
+    #curveCompareLegend {
+      grid-area: 4 / 1;
+      gap: 4px 16px;
+    }
+    .shortcut-chart-details {
+      grid-area: 4 / 2;
+      justify-content: flex-end;
+      min-width: 0;
+    }
+    #curveInspectionReadout {
+      order: -1;
+      flex: 0 1 auto;
+    }
+    #curve-frame {
+      grid-area: 5 / 1 / 6 / -1;
+    }
+    .shortcut-curve-export-fields {
+      grid-area: 6 / 1 / 7 / -1;
+    }
+  }
+  #curveTools:is([data-shortcut-view='chart'], [data-shortcut-view='export']):has(#curveCompareLegend[data-single-record]) {
+    .b3-curve-layout > .b3-pane:not(.b3-curve-settings) {
+      grid-template-columns: minmax(0, 1fr) fit-content(43%);
+      grid-template-rows: auto auto auto minmax(212px, 1fr) auto;
+    }
+    .curve-scope-toolbar {
+      grid-area: 3 / 1;
+    }
+    .shortcut-chart-details {
+      grid-area: 3 / 2;
+    }
+    #curve-frame {
+      grid-area: 4 / 1 / 5 / -1;
+    }
+    .shortcut-curve-export-fields {
+      grid-area: 5 / 1 / 6 / -1;
+    }
+  }
+}
 #curveTools:is([data-shortcut-view='chart'], [data-shortcut-view='export'], [data-shortcut-view='preview'])
-  :is(.shortcut-curve-readout, #curve-toolsStatus) {
+  .shortcut-curve-readout {
   margin: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -1468,7 +1632,7 @@
   display: flex;
   gap: 8px;
   justify-content: flex-end;
-  padding: 14px 24px;
+  padding: 11px 22px;
   border-top: 1px solid var(--dialog-line);
   flex-shrink: 0;
 }
@@ -1480,8 +1644,8 @@
 }
 #curveTools[data-shortcut-view='export'] .shortcut-curve-export-fields {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+  grid-template-columns: 0.8fr 1fr 1.15fr;
+  gap: 12px;
   margin-top: 4px;
 }
 #curveTools .shortcut-curve-export-fields :is(input, select) {
@@ -1491,4 +1655,137 @@
 #curveTools[data-shortcut-view='export'] [data-curve-mode='export'],
 #curveTools[data-shortcut-view='preview'] [data-curve-mode='preview'] {
   display: inline-flex;
+}
+
+/* Keep the plot interactive even when the file fields and both series are visible. */
+#curveTools #curveCompareLegend[data-single-record],
+#curveTools:not([data-details-enabled='true']) #curveInspectionReadout,
+#curveTools #curveInspectionReadout:empty,
+#curveTools:not([data-shortcut-view='settings'][data-from-shortcut]) [data-curve-mode='settings'] {
+  display: none;
+}
+#curveTools #curve-toolsStatus {
+  margin: 0;
+  font-size: 13px;
+  max-height: 4.8em;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+#curveTools .shortcut-chart-actions #curve-toolsStatus {
+  flex: 1;
+  min-width: 0;
+  align-self: center;
+  color: var(--plot-ink);
+}
+#curveTools .shortcut-chart-actions > button {
+  flex: none;
+}
+#curveTools .shortcut-curve-export-fields label {
+  min-width: 0;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 5px;
+  color: var(--plot-muted);
+}
+#curveTools .shortcut-curve-export-fields :is(input, select) {
+  min-width: 0;
+  color: var(--dialog-ink);
+}
+#curveTools .curve-scope-toolbar .dialog-button {
+  min-height: 30px;
+  height: 30px;
+  padding: 0 11px;
+  font-size: 12px;
+}
+#curveTools #curve-scope-range {
+  text-align: left;
+}
+#curveTools .curve-scope-toolbar {
+  margin-block: 4px;
+}
+#curveTools .b3-curve-settings {
+  min-width: 0;
+}
+#curveTools .b3-curve-settings :is(.dialog-control, label),
+#curveTools .curve-pick label,
+#curveTools .curve-save label,
+#curveTools .curve-key label {
+  margin: 0;
+  gap: 5px;
+  color: var(--plot-muted);
+}
+#curveTools #curve-settings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 10px;
+  padding: 0;
+  margin: 12px 0 0;
+  min-width: 0;
+  border: none;
+}
+#curveTools #curve-settings > label:has(#curve-quantity, #curve-title) {
+  grid-column: 1 / -1;
+}
+#curveTools #curve-settings .curve-check {
+  align-self: end;
+  min-height: 36px;
+}
+#curveTools #curve-settings .curve-advanced .curve-settings {
+  padding: 0;
+  border: none;
+  grid-template-columns: 1fr;
+}
+#curveTools details {
+  padding: 11px 0;
+}
+#curveTools #curve-record-details {
+  overflow-wrap: anywhere;
+}
+#curveTools #curve-record-details p {
+  margin: 5px 0;
+  font-size: 12px;
+  color: var(--plot-muted);
+}
+#curveTools .curve-primary-actions {
+  margin: 12px 0;
+  gap: 7px;
+}
+#curveTools .curve-primary-actions button {
+  padding-inline: 12px;
+}
+#curveTools #curve-apply {
+  margin-right: auto;
+}
+#curveTools .curve-key {
+  grid-template-columns: auto minmax(100px, 1fr) 80px 80px auto;
+}
+#curveTools:not([data-shortcut-view='chart'], [data-shortcut-view='export'], [data-shortcut-view='preview']) {
+  .v13-dialog-body {
+    padding: 16px 22px;
+  }
+  .b3-curve-layout {
+    gap: 20px;
+  }
+  #curve-preview {
+    height: clamp(288px, 100dvh - 322px, 520px);
+  }
+  #curve-toolsStatus:not(:empty) {
+    margin-bottom: 8px;
+  }
+}
+@media (max-width: 879px) {
+  #curveTools:is([data-shortcut-view='chart'], [data-shortcut-view='export']) #curve-frame {
+    min-height: 212px;
+  }
+}
+@media (max-width: 720px) {
+  #curveTools[data-shortcut-view='export'] .shortcut-curve-export-fields,
+  #curveTools .curve-key {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #curveTools #curve-destination-field {
+    grid-column: 1 / -1;
+  }
 }

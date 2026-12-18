@@ -397,7 +397,7 @@ export function createNetworkCanvas(hooks: CanvasHooks) {
   }
   function removeSelected() {
     const items = selections.length ? selections : selected ? [selected] : [];
-    if (!items.length || gesture.active || firstEndpoint || hooks.fileBusy()) return;
+    if (!items.length || gesture.active || connectArmed || firstEndpoint || hooks.fileBusy()) return;
     const planned = planNetworkDeleteSelection(hooks.editor().document, items);
     if (!planned.ok) {
       hooks.diagnostics(planned.diagnostics);
@@ -925,7 +925,7 @@ export function createNetworkCanvas(hooks: CanvasHooks) {
       board,
       editor: hooks.editor,
       active: () => gesture.active,
-      connecting: () => firstEndpoint !== null,
+      connecting: () => connectArmed || firstEndpoint !== null,
       selected: () => selected,
       fileBusy: hooks.fileBusy,
       save: hooks.save,
@@ -970,7 +970,7 @@ export function createNetworkCanvas(hooks: CanvasHooks) {
     firstEndpoint = null;
     connectArmed = true;
     $('connectHint').textContent = connectionKind === 'ideal' ? '理想等压，选两个端点。' : '物理管：选端点后填参数。';
-    draw();
+    hooks.render();
   }
   function resetConnectionPolicy(): void {
     pendingPipe = null;
@@ -1094,6 +1094,14 @@ export function createNetworkCanvas(hooks: CanvasHooks) {
     select,
     locateDiagnostic,
     toolView: () => ({ ...view.value }),
+    // Interpolate the existing vector scene. The camera performs a complete
+    // draw on arrival or interruption to refresh scale-dependent hit targets.
+    frameToolView(next: Viewport): boolean {
+      if (gesture.active || pendingPipe || firstEndpoint || connectArmed || hooks.fileBusy()) return false;
+      view.restore(next);
+      view.update();
+      return true;
+    },
     navigateToolView(
       action:
         | { readonly kind: 'fit' }
@@ -1124,7 +1132,7 @@ export function createNetworkCanvas(hooks: CanvasHooks) {
       return gesture.active;
     },
     get connecting() {
-      return firstEndpoint !== null;
+      return connectArmed || firstEndpoint !== null;
     },
   };
 }

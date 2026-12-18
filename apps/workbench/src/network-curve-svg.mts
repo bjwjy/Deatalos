@@ -29,7 +29,8 @@ export interface CurveScopeRange {
   readonly yMin: number;
   readonly yMax: number;
 }
-export const scopeColors = ['#ffe864', '#91d7f6'] as const;
+// Only inline screen figures inherit the workbench palette. Paper carries literal inks.
+const screenColors = ['var(--plot-main, #00796f)', 'var(--plot-compare, #b45625)'] as const;
 export function fitCurveScope(primary: CurvePlot, comparison?: CurvePlot): CurveScopeRange {
   let xMin = Infinity,
     xMax = -Infinity,
@@ -106,7 +107,8 @@ export function curveGeometry(
     yMin = scope?.yMin ?? yt[0] ?? -1,
     yMax = scope?.yMax ?? yt.at(-1) ?? 1,
     labelLength = Math.max(1, ...yt.map((v) => short(v).length)),
-    left = scope ? 64 : viewport ? 22 + labelLength * (viewport.compact ? 6 : 7) : 145,
+    // Keep the time axis stationary when a Y-only zoom changes the tick precision.
+    left = scope ? Math.min(76, viewport.width * 0.4) : viewport ? 22 + labelLength * (viewport.compact ? 6 : 7) : 145,
     right =
       scope && viewport
         ? viewport.width - 36
@@ -115,12 +117,18 @@ export function curveGeometry(
           : 1145,
     top = viewport
       ? scope
-        ? 28
+        ? viewport.height >= 210
+          ? 40
+          : 28
         : viewport.compact
           ? 28
           : 34
       : Math.max(1, Math.ceil([...settings.title].length / 40)) * 24 + 66,
-    bottom = viewport ? viewport.height - 30 : settings.showExplanation ? 630 : 680;
+    bottom = viewport
+      ? viewport.height - (scope && viewport.height >= 210 ? 42 : 30)
+      : settings.showExplanation
+        ? 630
+        : 680;
   return {
     left,
     right,
@@ -147,23 +155,25 @@ export function curveFigureSvg(
 ): Result<ExportArtifact> {
   const g = curveGeometry(plot, settings, viewport, options.comparison?.plot),
     page = paperDimensions(settings.paper, 'landscape');
+  const scope = viewport?.scope;
+  const titleY = scope ? Math.round(g.top / 2) + 5 : 19;
   const titleChars = [...settings.title];
   const screenTitleLimit = viewport ? Math.max(8, Math.floor((g.right - g.left - 52) / 14)) : titleChars.length;
   const screenTitle =
     titleChars.length > screenTitleLimit ? titleChars.slice(0, screenTitleLimit - 1).join('') + '…' : settings.title;
   const title = viewport
-    ? `<text x="${g.left}" y="16" font-size="${viewport.compact ? 11 : 13}">${esc(plot.unit)}</text>${
+    ? `<text x="${g.left}" y="${scope ? titleY : 16}" font-size="${viewport.compact ? 11 : 13}">${esc(plot.unit)}</text>${
         viewport.compact
           ? ''
-          : `<text x="${(g.left + g.right) / 2}" y="19" text-anchor="middle" font-size="14">${esc(screenTitle)}</text>`
+          : `<text x="${(g.left + g.right) / 2}" y="${titleY}" text-anchor="middle" font-size="14" font-weight="600" fill="var(--plot-ink, #213b40)">${esc(screenTitle)}</text>`
       }`
     : Array.from(
         { length: Math.max(1, Math.ceil(titleChars.length / 40)) },
         (_, i) =>
           `<text x="600" y="${32 + i * 24}" text-anchor="middle" font-size="22">${esc(titleChars.slice(i * 40, (i + 1) * 40).join(''))}</text>`,
       ).join('');
-  const scope = viewport?.scope;
-  const gridStroke = (value: number) => (scope ? (value === 0 ? '#646464' : '#454545') : '#e0e6e9');
+  const gridStroke = (value: number) =>
+    !viewport ? '#e0e6e9' : value === 0 ? 'var(--plot-zero, #869d9e)' : 'var(--plot-grid, #dee7e8)';
   const grid = [
     ...g.xTicks.map(
       (t) =>
@@ -175,7 +185,7 @@ export function curveFigureSvg(
     ),
   ].join('');
   const series = options.comparison ? [plot, options.comparison.plot] : [plot];
-  const colors = scope ? scopeColors : ['#276d83', '#9a623e'];
+  const colors = viewport ? screenColors : ['#276d83', '#9a623e'];
   const segments: [{ x: number; y: number }, { x: number; y: number }][] = [];
   const paths = series
     .map((entry, i) => {
@@ -193,7 +203,7 @@ export function curveFigureSvg(
         path += `${previous ? 'L' : 'M'}${point.x} ${point.y} `;
         previous = point;
       }
-      return `<path data-curve-path="${i}" d="${path}" fill="none" stroke="${colors[i]}" stroke-width="${scope ? 1.7 : 2}" stroke-dasharray="${i ? '7 4' : 'none'}"/>`;
+      return `<path data-curve-path="${i}" d="${path}" fill="none" stroke="${colors[i]}" stroke-width="${scope ? 2.25 : 2}" stroke-dasharray="${i ? '7 4' : 'none'}"/>`;
     })
     .join('');
   const dots = viewport
@@ -235,15 +245,16 @@ export function curveFigureSvg(
       placed = layoutCurveMark({ point, color, lines }, g, segments, occupied);
     }
     const { x, y } = point;
+    const card = viewport ? 'var(--plot-card, #fff)' : '#fff';
     const marker = key
-      ? `<path d="M${x} ${y - 6}L${x + 6} ${y}L${x} ${y + 6}L${x - 6} ${y}Z" fill="${color}" stroke="#fff" stroke-width="1.5"/>`
-      : `<path d="M${x} ${g.top}V${g.bottom}" fill="none" stroke="#98a3af" stroke-dasharray="4 5"/><circle cx="${x}" cy="${y}" r="4.5" fill="#fff" stroke="#65717e" stroke-width="1.5"/>`;
+      ? `<path d="M${x} ${y - 6}L${x + 6} ${y}L${x} ${y + 6}L${x - 6} ${y}Z" fill="${color}" stroke="${card}" stroke-width="1.5"/>`
+      : `<path d="M${x} ${g.top}V${g.bottom}" fill="none" stroke="${viewport ? color : '#98a3af'}" stroke-opacity=".6" stroke-dasharray="4 5"/><circle cx="${x}" cy="${y}" r="4.5" fill="${card}" stroke="${viewport ? color : '#65717e'}" stroke-width="1.5"/>`;
     const guide = placed?.guide
       ? `<path d="M${x} ${y}L${placed.guide.x} ${placed.guide.y}" fill="none" stroke="${color}" stroke-opacity=".7"/>`
       : '';
     const box = placed?.box;
     const label = box
-      ? `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="7" fill="#fff" stroke="${color}"/>${lines.map((line, i) => `<text x="${box.x + 9}" y="${box.y + 15 + i * 16}" fill="#243943" font-size="12">${esc(line)}</text>`).join('')}`
+      ? `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="7" fill="${card}" stroke="${color}"/>${lines.map((line, i) => `<text x="${box.x + 9}" y="${box.y + 15 + i * 16}" fill="${viewport ? 'var(--plot-ink, #213b40)' : '#243943'}" font-size="12">${esc(line)}</text>`).join('')}`
       : '';
     return `<g data-key-index="${sampleIndex}" data-key-series="${seriesIndex}" data-annotation="${box ? 'placed' : 'marker'}">${guide}${label}${marker}</g>`;
   }
@@ -284,22 +295,24 @@ export function curveFigureSvg(
       ? `<text x="${g.left}" y="710" font-size="13">${esc(`保留样本 ${plot.samples.length} 个，出图 ${plot.indices.length} 个。未知区间断开；未补造样本或改变求解精度。`)}</text><text x="${g.left}" y="734" font-size="12">${esc('来源 ' + snapshotId + '；完整数值、单位、标注及模型来源见文件元数据。')}</text>`
       : '';
   const axes = viewport
-    ? `<text x="${g.right}" y="${g.bottom + 26}" text-anchor="end" font-size="10">时间 (s)</text>`
+    ? `<text x="${g.right}" y="${g.bottom + (scope && viewport.height >= 210 ? 33 : 26)}" text-anchor="end" font-size="${scope ? 11 : 10}">时间 (s)</text>`
     : `<text x="${(g.left + g.right) / 2}" y="${g.bottom + 58}" text-anchor="middle" font-size="17">时间 t (s)</text><text x="34" y="${(g.top + g.bottom) / 2}" text-anchor="middle" font-size="17" transform="rotate(-90 34 ${(g.top + g.bottom) / 2})">${esc(plot.label + ' (' + plot.unit + ')')}</text>`;
   const dimensions = viewport
-    ? `width="${viewport.width}" height="${viewport.height}" viewBox="0 0 ${viewport.width} ${viewport.height}"`
+    ? `data-curve-screen="${scope ? 'scope' : 'compact'}" width="${viewport.width}" height="${viewport.height}" viewBox="0 0 ${viewport.width} ${viewport.height}"`
     : `width="${page.widthMm}mm" height="${page.heightMm}mm" viewBox="0 0 1200 760"`;
   const bounds = `x="${g.left}" y="${g.top}" width="${g.right - g.left}" height="${g.bottom - g.top}"`;
-  const scopeFrame = scope ? `<rect data-curve-scope-frame="" ${bounds} fill="#131313" stroke="#b4b4b4"/>` : '';
+  const scopeFrame = scope
+    ? `<rect data-curve-scope-frame="" ${bounds} fill="var(--plot-field, #fff)" stroke="var(--plot-grid, #dee7e8)"/>`
+    : '';
   const marks = (values: readonly number[], min: number, max: number) => {
     const step = values.length > 1 ? (values[1]! - values[0]!) / 5 : (max - min) / 20;
     const output: { value: number; length: number }[] = [];
     for (let i = Math.ceil(min / step); i <= Math.floor(max / step); i++)
-      output.push({ value: i * step, length: i % 5 === 0 ? 6 : 3 });
+      output.push({ value: i * step, length: i % 5 === 0 ? 4 : 2 });
     return output;
   };
   const scopeTicks = scope
-    ? `<path fill="none" stroke="#b4b4b4" d="${marks(g.xTicks, g.xMin, g.xMax)
+    ? `<path fill="none" stroke="var(--plot-tick, #91a4a7)" d="${marks(g.xTicks, g.xMin, g.xMax)
         .map(({ value, length }) => `M${g.x(value)} ${g.top}v${length}M${g.x(value)} ${g.bottom}v-${length}`)
         .join('')}${marks(g.yTicks, g.yMin, g.yMax)
         .map(({ value, length }) => `M${g.left} ${g.y(value)}h${length}M${g.right} ${g.y(value)}h-${length}`)
@@ -307,11 +320,11 @@ export function curveFigureSvg(
     : '';
   const zero = scope
     ? ''
-    : `<path data-axis="zero" d="M${g.x(0)} ${g.top}V${g.bottom}M${g.left} ${g.y(0)}H${g.right}" fill="none" stroke="#405965" stroke-width="1.5"/>`;
+    : `<path data-axis="zero" d="M${g.x(0)} ${g.top}V${g.bottom}M${g.left} ${g.y(0)}H${g.right}" fill="none" stroke="${viewport ? 'var(--plot-zero, #869d9e)' : '#405965'}" stroke-width="1.5"/>`;
   const trace = scope
     ? `<svg ${bounds} viewBox="${g.left} ${g.top} ${g.right - g.left} ${g.bottom - g.top}" overflow="hidden">${paths}${fixed}${hover}</svg>`
     : paths + dots + fixed + hover;
-  const text = `<svg xmlns="http://www.w3.org/2000/svg" ${dimensions}><title>${esc(settings.title)}</title><metadata>${metadata}</metadata><rect width="${viewport?.width ?? 1200}" height="${viewport?.height ?? 760}" fill="${scope ? '#212121' : 'white'}"/><g font-family="Microsoft YaHei, Arial, sans-serif" font-size="${viewport ? 11 : 15}" fill="${scope ? '#e2e2e2' : '#243943'}">${title}${scopeFrame}${grid}${scopeTicks}${zero}${axes}${legend}${trace}${note}</g></svg>`;
+  const text = `<svg xmlns="http://www.w3.org/2000/svg" ${dimensions}><title>${esc(settings.title)}</title><metadata>${metadata}</metadata><rect width="${viewport?.width ?? 1200}" height="${viewport?.height ?? 760}" fill="${viewport ? 'var(--plot-surface, #f8fbfb)' : 'white'}"/><g font-family="Microsoft YaHei, Arial, sans-serif" font-size="${viewport ? 11 : 15}" fill="${viewport ? 'var(--plot-muted, #455d64)' : '#243943'}">${title}${scopeFrame}${grid}${scopeTicks}${zero}${axes}${legend}${trace}${note}</g></svg>`;
   return parseExportArtifact({ version: 1, snapshotId, format: 'svg', suggestedName: '曲线图.svg', text });
 }
 export function exportCurveSvg(

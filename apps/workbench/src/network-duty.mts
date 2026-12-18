@@ -9,7 +9,7 @@ import {
   type NetworkCatalogPreview,
   type ExportArtifact,
 } from '@hyd/application';
-import { fromSI, type DisplayDiagnostic } from '@hyd/domain';
+import { isNetworkActuatorType, fromSI, type DisplayDiagnostic } from '@hyd/domain';
 import type { CalculationRecord } from '@hyd/engineering';
 import {
   classifyIndependentGoalInputs,
@@ -54,7 +54,7 @@ interface DutyFormOptions {
   readonly prefix: string;
   readonly mode: 'single' | 'multiple';
 }
-const defaultOptions: DutyFormOptions = { rootId: 'dutyForm', prefix: 'duty', mode: 'multiple' };
+const defaultOptions: DutyFormOptions = { rootId: 'basicDutyForm', prefix: 'basic', mode: 'multiple' };
 export function createNetworkDuty(hooks: DutyHooks, options: DutyFormOptions = defaultOptions) {
   const form = createDutyForm(options.rootId, options.prefix);
   const { root, el, enterSelection, pumpFieldsFor, goalRoot, catalogRoot } = form;
@@ -73,12 +73,16 @@ export function createNetworkDuty(hooks: DutyHooks, options: DutyFormOptions = d
   }));
   const invalidate = (message = '') => {
     catalog.invalidate('工况或输入已改变，请重新筛选目录。');
-    results.clear(message);
+    results.clear(
+      hooks.editor().document.design.components.length ? message : '请先在画布中添加元件，再设置工况目标。',
+    );
   };
   const catalog = createNetworkCatalog(catalogRoot, {
     editor: hooks.editor,
     readDuty: readDutyReport,
     source: () => goal.exportSource(),
+    alternativeCount: () => goal.exportAlternativeCount(),
+    chooseSource: (index) => goal.selectForExport(index),
     selectedGoal: () => goal.selectedPreview(),
     exportCalculation: () => exportDutyBook(true),
     exportCatalog: hooks.exportCatalog,
@@ -147,12 +151,12 @@ export function createNetworkDuty(hooks: DutyHooks, options: DutyFormOptions = d
   function combinedRecord() {
     return prepareCombinedDutyCalculation(hooks.editor(), combinedInput());
   }
-  function exportDutyBook(useGoal: boolean): void {
+  function exportDutyBook(useGoal: boolean): string {
     if (supplyGroups.length) {
       const result = combinedMode ? combinedRecord() : independentRecord();
-      if (result.ok) hooks.exportWord(result.value);
-      else el('Status').textContent = calculationAdvice(result.diagnostics);
-      return;
+      if (!result.ok) return calculationAdvice(result.diagnostics);
+      hooks.exportWord(result.value);
+      return '';
     }
     const { duty, pendingPhases } = readDutyReport(useGoal);
     const record = prepareNetworkDutyCalculation(
@@ -161,8 +165,9 @@ export function createNetworkDuty(hooks: DutyHooks, options: DutyFormOptions = d
       pendingPhases,
       useGoal ? (goal.selectedPreview() ?? undefined) : undefined,
     );
-    if (record.ok) hooks.exportWord(record.value);
-    else el('Status').textContent = record.diagnostics.map((item) => item.message).join('；');
+    if (!record.ok) return record.diagnostics.map((item) => item.message).join('；');
+    hooks.exportWord(record.value);
+    return '';
   }
   function readDutyRequest(
     report?: DutyPendingPhase[],
@@ -222,7 +227,8 @@ export function createNetworkDuty(hooks: DutyHooks, options: DutyFormOptions = d
     if (preview && hooks.apply(preview)) invalidate('已应用指定泵；可一次撤销，阀位/负载未改，需重新初始化。');
   });
   el('Word').addEventListener('click', () => {
-    exportDutyBook(false);
+    const error = exportDutyBook(false);
+    if (error) el('Status').textContent = error;
   });
   el('Export').addEventListener('click', () => {
     const calculationRecord = results.record;
@@ -265,10 +271,19 @@ export function createNetworkDuty(hooks: DutyHooks, options: DutyFormOptions = d
       const groupMode = supplyGroups.length > 0;
       const pumpLabel = el('Pump').closest('label');
       if (pumpLabel) pumpLabel.hidden = groupMode;
+      const conditions = root.querySelector<HTMLDetailsElement>('.calculation-conditions');
+      const empty = current.document.design.components.length === 0;
+      if (conditions) {
+        if (empty || conditions.hidden || sessionId !== current.documentSessionId)
+          conditions.open = !empty && !selectable.length;
+        conditions.hidden = empty;
+      }
+      el('Preview').toggleAttribute('disabled', empty);
       el('PumpFields').hidden = groupMode || boundaryMode;
       const sourceLabel = pumpLabel?.querySelector('[data-duty-source-label]');
       if (sourceLabel) sourceLabel.textContent = boundaryMode ? '核算边界' : '指定泵';
       enterSelection.disabled =
+        empty ||
         boundaryMode ||
         supplyGroups.some((group) => group.sharedReturnPipeId) ||
         (combinedMode && current.document.design.components.some((part) => part.typeId === 'pilot-unloading-valve'));
@@ -281,7 +296,7 @@ export function createNetworkDuty(hooks: DutyHooks, options: DutyFormOptions = d
         phaseCount = 0;
         el('Phases').textContent = '';
         form.renderPumpGroups(supplyGroups);
-        const intro = root.querySelector('.calculation-intro');
+        const intro = root.querySelector<HTMLElement>('.calculation-intro');
         if (intro)
           intro.textContent = combinedMode
             ? current.document.design.components.some((c) => c.typeId === 'pilot-unloading-valve')
@@ -293,7 +308,7 @@ export function createNetworkDuty(hooks: DutyHooks, options: DutyFormOptions = d
                 : '独立供油按实际接线分组。在计算条件中分别填写各泵转速、效率和预算，再选择各缸工况。'
               : boundaryMode
                 ? '使用保存的恒压源参数或指定蓄能器油量，按工况查看供油、储能和增压结果。'
-                : '选择本次工况与参与动作，填写目标要求。';
+                : '';
         el('Pump').innerHTML =
           '<option value="">请选择核算元件</option>' +
           selectable.map((c) => '<option value="' + esc(c.id) + '">' + esc(c.label || c.id) + '</option>').join('');
@@ -309,6 +324,12 @@ export function createNetworkDuty(hooks: DutyHooks, options: DutyFormOptions = d
           delete input.dataset.edited;
         }
         addPhase();
+        if (intro) {
+          if (!current.document.design.components.some((c) => isNetworkActuatorType(c.typeId))) {
+            intro.textContent = ['当前工程没有执行元件。', intro.textContent].filter(Boolean).join(' ');
+          }
+          intro.hidden = !intro.textContent;
+        }
       } else if (designChanged) {
         const choices = dutyServiceChoices(current.document, groupMode);
         for (const phase of el('Phases').querySelectorAll<HTMLElement>('[data-duty-phase]')) {

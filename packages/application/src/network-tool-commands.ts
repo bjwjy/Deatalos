@@ -145,10 +145,30 @@ export interface NetworkToolEditPlan {
     readonly after: unknown;
   }[];
 }
-const failure = (message: string): Result<never> => ({
+const failure = (message: string, field = '/commands'): Result<never> => ({
   ok: false,
-  diagnostics: [diagnostic('TOOL_COMMAND_INVALID', '/commands', message)],
+  diagnostics: [diagnostic('TOOL_COMMAND_INVALID', field, message)],
 });
+/** A batch is validated one edit at a time. Attribute errors on the new object
+ * to the input command, not to the unrelated indices of the current drawing. */
+function addedField(command: NetworkToolCommand, before: NetworkProject, path: string, code: string, field: string) {
+  if (command.kind !== 'add-component' && command.kind !== 'add-node' && command.kind !== 'connect') return field;
+  if (code === 'DUPLICATE_ID') return path + '/id';
+  if (command.kind === 'connect') {
+    const connection = '/design/connections/' + before.design.connections.length;
+    for (const key of ['from', 'to'] as const) {
+      if (field !== connection + '/' + key) continue;
+      const end = command[key];
+      if (end.kind === 'node') return path + '/' + key + '/nodeId';
+      const exists = before.design.components.some((c) => c.id === end.componentId);
+      return path + '/' + key + (exists ? '/portId' : '/componentId');
+    }
+    if (field === connection) return path;
+    const parameters = connection + '/parameters/';
+    if (field.startsWith(parameters)) return path + '/pipe/' + field.slice(parameters.length);
+  }
+  return field;
+}
 /** Closed command vocabulary; every intermediate candidate is parsed, and the whole batch commits once. */
 export function planNetworkToolCommands(input: unknown, rawCommands: unknown): Result<NetworkToolEditPlan> {
   const document = parseNetworkProject(input);
@@ -446,8 +466,15 @@ export function planNetworkToolCommands(input: unknown, rawCommands: unknown): R
         definitionVersion = r.number(o.definitionVersion, p + '/definitionVersion', 1, 10000),
         label = r.text(o.label, p + '/label', 1, 100),
         position = coordinates(o, p);
+      if (r.diagnostics.length) return { ok: false, diagnostics: r.diagnostics };
       const def = networkCreationDefinitions.find((d) => d.id === definitionId && d.version === definitionVersion);
-      if (!def) return failure('只能使用目录中明确版本的已支持创建预设。');
+      if (!def) {
+        const known = networkCreationDefinitions.some((d) => d.id === definitionId);
+        return failure(
+          '只能使用目录中明确版本的已支持创建预设。',
+          p + (known ? '/definitionVersion' : '/definitionId'),
+        );
+      }
       const component = {
         id,
         typeId: def.typeId,
@@ -662,7 +689,14 @@ export function planNetworkToolCommands(input: unknown, rawCommands: unknown): R
     const fields = r.finish(command);
     if (!fields.ok) return fields;
     const parsed = parseNetworkProject(candidate);
-    if (!parsed.ok) return parsed;
+    if (!parsed.ok)
+      return {
+        ok: false,
+        diagnostics: parsed.diagnostics.map((d) => ({
+          ...d,
+          field: addedField(command, current, p, d.code, d.field),
+        })),
+      };
     current = parsed.value;
     if (command.kind === 'route' && command.route.mode === 'avoid') {
       const routed = networkDrawingRoute(current, command.route.connectionId);

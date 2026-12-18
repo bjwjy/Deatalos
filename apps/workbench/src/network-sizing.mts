@@ -4,15 +4,11 @@ import {
   exportCalculationCsv,
   type NetworkDraftSession,
   type NetworkSizingPreview,
-  type NetworkDutyPreview,
-  type NetworkGoalCandidatePreview,
-  type NetworkCatalogPreview,
   type ExportArtifact,
 } from '@hyd/application';
 import type { CalculationRecord } from '@hyd/engineering';
 import { engineeringValueText, networkDefinition, fromSI, toSI, type DisplayDiagnostic } from '@hyd/domain';
 import { element, escapeHtml as esc } from './network-dom.mjs';
-import { createNetworkDuty } from './network-duty.mjs';
 import {
   seedCalculationInput,
   calculationUnitAttributes,
@@ -25,12 +21,9 @@ import {
   type FormIssue,
 } from './network-calculation-form.mjs';
 interface SizingHooks {
-  exportCatalog(preview: NetworkCatalogPreview): void;
   exportWord(record: CalculationRecord): void;
   editor(): NetworkDraftSession;
   apply(preview: NetworkSizingPreview): boolean;
-  applyDuty(preview: NetworkDutyPreview): boolean;
-  applyGoal(preview: NetworkGoalCandidatePreview, index: number): boolean;
   diagnostics(items: readonly DisplayDiagnostic[]): void;
   exportArtifact(artifact: ExportArtifact): Promise<boolean>;
   uid(prefix: string): string;
@@ -59,12 +52,8 @@ export function createNetworkSizing(hooks: SizingHooks) {
   let previous: NetworkDraftSession['document'] | null = null,
     sessionId = '',
     preview: NetworkSizingPreview | null = null;
-  root.innerHTML = `<label>计算项目<select id="sizingMode"><option value="existing">按现有回路核算需求（缸 / 马达）</option><option value="resize">单缸伸出尺寸初选</option></select></label><div id="basicDutyForm"></div><div id="sizingResize" hidden><p class="muted">只有此项目需要液压缸。已有行程/泵转速可带入；目标力、速度及效率仍需确认，预览不改工程。</p><label>目标液压缸<select id="sizingCylinder"></select></label><label>可选应用泵<select id="sizingPump"></select></label>${fields.map(([id, label, unit]) => '<label class="calculation-field"><span><span data-engineering-label>' + label + '</span> <small>' + unit + '</small></span><input ' + calculationUnitAttributes(unit) + ' id="sizing-' + id + '" data-sizing-field="' + id + '" type="number" step="any" aria-label="' + label + '"><small data-field-source>本次要求，请明确填写</small></label>').join('')}<details><summary>本尺寸初选的固定假设</summary><p>供油余量1 MPa、背压0.5 MPa、缸机械效率0.95、杆/缸径比0.6及离散教学规格；不是原生模型的实际效率。缩回/共源多工况请使用需求核算。</p></details><button id="previewSizing">预览尺寸初选与过程</button><button id="cancelSizing" disabled>取消预览</button><button id="applySizing" disabled>应用到所选对象</button><button id="exportSizing" disabled>导出初选与过程 CSV</button><button id="wordSizing" disabled>导出计算书…</button><div id="sizingStatus" role="status"></div><div id="sizingPreview"></div></div>`;
+  root.innerHTML = `<div id="sizingResize"><p class="muted">只有此项目需要液压缸。已有行程/泵转速可带入；目标力、速度及效率仍需确认，预览不改工程。</p><label>目标液压缸<select id="sizingCylinder"></select></label><label>可选应用泵<select id="sizingPump"></select></label>${fields.map(([id, label, unit]) => '<label class="calculation-field"><span><span data-engineering-label>' + label + '</span> <small>' + unit + '</small></span><input ' + calculationUnitAttributes(unit) + ' id="sizing-' + id + '" data-sizing-field="' + id + '" type="number" step="any" aria-label="' + label + '"><small data-field-source>本次要求，请明确填写</small></label>').join('')}<details><summary>本尺寸初选的固定假设</summary><p>供油余量1 MPa、背压0.5 MPa、缸机械效率0.95、杆/缸径比0.6及离散教学规格；不是原生模型的实际效率。缩回/共源多工况请使用需求核算。</p></details><button id="previewSizing">预览尺寸初选与过程</button><button id="cancelSizing" disabled>取消预览</button><button id="applySizing" disabled>应用到所选对象</button><button id="exportSizing" disabled>导出初选与过程 CSV</button><button id="wordSizing" disabled>导出计算书…</button><div id="sizingStatus" role="status"></div><div id="sizingPreview"></div></div>`;
   bindEngineeringInputs(element('sizingResize'));
-  const existing = createNetworkDuty(
-    { ...hooks, apply: hooks.applyDuty },
-    { rootId: 'basicDutyForm', prefix: 'basic', mode: 'single' },
-  );
   function invalidate(message = '') {
     preview = null;
     for (const id of ['applySizing', 'cancelSizing', 'exportSizing', 'wordSizing'])
@@ -92,12 +81,6 @@ export function createNetworkSizing(hooks: SizingHooks) {
   });
   root.addEventListener('change', (event) => {
     invalidate('目标或条件已改变，请重新预览。');
-    if (event.target === select('sizingMode')) {
-      const resize = select('sizingMode').value === 'resize';
-      element('sizingResize').hidden = !resize;
-      element('basicDutyForm').hidden = resize;
-      existing.invalidate('计算项目已切换，请重新预览。');
-    }
     if (event.target === select('sizingCylinder')) {
       delete input('stroke').dataset.edited;
       seed();
@@ -194,15 +177,10 @@ export function createNetworkSizing(hooks: SizingHooks) {
     else hooks.diagnostics(artifact.diagnostics);
   });
   return {
-    get shortcutResult() {
-      return existing.shortcutResult;
-    },
     invalidate() {
       invalidate('窗口已关闭，预览已取消；工程保留。');
-      existing.invalidate('窗口已关闭，预览已取消。');
     },
     render() {
-      existing.render();
       const current = hooks.editor();
       if (previous === current.document) return;
       previous = current.document;

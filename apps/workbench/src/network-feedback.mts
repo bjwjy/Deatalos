@@ -118,6 +118,11 @@ export function createNetworkFeedback(hooks: FeedbackHooks) {
         .join('；') + (items.length > 3 ? `；另${items.length - 3}组见诊断` : '');
     const initializing = hooks.initializationProgress();
     showInitializationProgress(initializing);
+    // A refused start leaves a ready kernel at tick zero. Show the conflict instead of inviting a retry.
+    const controlIssue =
+      activeDiagnostics.length === 1 && activeDiagnostics[0]?.code === 'CONTROLLER_CONFLICT'
+        ? activeDiagnostics[0].message
+        : undefined;
     const summary =
       hooks.error() ||
       (initializing
@@ -135,7 +140,9 @@ export function createNetworkFeedback(hooks: FeedbackHooks) {
                     ? '自动动作已完成；复位可返回设计初态，再点运行重新演示。'
                     : hooks.runtime()?.sequence?.status === 'stopped'
                       ? '自动控制已停止；点击运行可重新开始，复位将返回设计初态。'
-                      : '已暂停 · 点击运行继续；复位将返回设计初态。'
+                      : controlIssue
+                        ? ''
+                        : '已暂停 · 点击运行继续；复位将返回设计初态。'
                 : activeDiagnosticContext?.source === '初始化'
                   ? '初始化未完成；检查诊断后重试。'
                   : '未初始化；点击运行初始化。');
@@ -149,7 +156,9 @@ export function createNetworkFeedback(hooks: FeedbackHooks) {
     const feedback =
       summary +
       (overpressure ? ` 超压提示：${overpressure.message}` : recentPressure ? ` ${recentPressure.message}` : '') +
-      (operationGroups.length ? ` 本次${activeDiagnosticContext?.source ?? '操作'}：${brief(operationGroups)}` : '');
+      (operationGroups.length
+        ? ` 本次${activeDiagnosticContext?.source ?? '操作'}：${controlIssue ?? brief(operationGroups)}`
+        : '');
     // Presentation follows the accepted current runtime; pending requests alone never mean running.
     const runtime = hooks.runtime();
     $('recoverRun').hidden =

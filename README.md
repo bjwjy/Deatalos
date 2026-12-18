@@ -7,18 +7,18 @@
   <strong>From hydraulic schematics to circuit analysis and engineering reports.</strong>
 </p>
 <p align="center">
-  <a href="https://github.com/bjwjy/Deatalos/releases/download/v1.5.4/Deatalos-1.5.4-x64-Setup.exe"><strong>下载 V1.5 Windows x64 安装包 · Download Windows Installer</strong></a>
-  · <a href="https://github.com/bjwjy/Deatalos/releases/tag/v1.5.4">发布说明 · Release notes</a>
+  <a href="https://github.com/bjwjy/Deatalos/releases/download/v1.6.0/Deatalos-1.6.0-x64-Setup.exe"><strong>下载 V1.6 Windows x64 安装包 · Download Windows Installer</strong></a>
+  · <a href="https://github.com/bjwjy/Deatalos/releases/tag/v1.6.0">发布说明 · Release notes</a>
   · <a href="#quickstart">跑一个示例 · Try an example</a>
   · <a href="#从源码运行">从源码运行</a>
   · <a href="#english">English</a>
 </p>
 
-**当前正式版 1.5.4**提供 Windows x64 离线安装包，内含运行环境。下载并运行 `Setup.exe` 即可安装。
+**当前正式版 1.6.0**提供 Windows x64 离线安装包，内含运行环境。下载并运行 `Setup.exe` 即可安装。
 
-本版支持从状态栏试算工况、固定结果作对照、拖动调整工况顺序并直接应用选中的方案，同时改进元件符号和执行器动画。[查看更新说明](docs/releases/1.5.4.md)。
+按 X 后拖动鼠标，可以一笔裁剪多根管线。曲线窗口跟随主题，切换物理量再切回可继续查看固定标记。控制器编辑和大工程撤销也有改进。[查看更新说明](docs/releases/1.6.0.md)。
 
-**Deatalos 1.5.4** is available as an offline Windows x64 installer. Download and run `Setup.exe` to install. You can now compare duty calculations against a pinned result, reorder cases by dragging and apply a selected design. This release also improves component symbols and actuator animations.
+**Deatalos 1.6.0** is available as an offline Windows x64 installer. Press X and drag across multiple lines to trim them in one gesture. Curve views follow the selected theme and keep markers when switching quantities. This release also improves controller editing and undo in large projects.
 
 Deatalos 把原理图绘制、油路诊断、瞬态仿真、工况计算和工程出图放在同一个 Windows 工作台。它面向液压教学、回路设计和工程初算，适合从泵、阀、缸和马达搭起回路，再用曲线和计算结果检查设计。
 
@@ -49,7 +49,7 @@ Deatalos 把原理图绘制、油路诊断、瞬态仿真、工况计算和工�
 | 功能 | 可以完成的工作 |
 | --- | --- |
 | 原理图绘制 | 从元件库添加泵、油箱、阀、缸、马达、仪表及控制器等元件。连接油口、添加分支节点和文字标注，支持框选、复制、旋转及撤销重做。 |
-| 整理与管路编辑 | 自动整理元件与走线，也可手动调整绘图路径。按需要编辑物理管路参数，将图面走线和用于计算的管路条件区分开。 |
+| 整理与管路编辑 | 自动整理元件与走线，也可手动调整绘图路径。按 X 拖动裁剪多根管线，Ctrl+Z 撤销整笔。按需要编辑物理管路参数，将图面走线和用于计算的管路条件区分开。 |
 | 参数与诊断 | 编辑元件参数和设计初态。查看油口、压力、流向和运行状态。检查失败时，在诊断面板查看关联对象、异常字段及处理提示。 |
 | 教学与瞬态仿真 | 教学界面包含油缸、马达和参考回路样例。进阶版支持运行、暂停、单步、复位及步长设置，可观察受支持元件在换向或控制动作中的变化。 |
 | 测量与曲线 | 查看执行器位移、压力、流量等可用量，放大或平移曲线，读取并固定真实采样点，比较历史记录。曲线可保存为数据文件，重新导入后查看。 |
@@ -106,7 +106,7 @@ npm run check:integration
 
 ## English
 
-**Deatalos is a Windows desktop workbench for hydraulic circuit design, simulation, and preliminary engineering calculations.** It is designed for students, instructors, and engineers who want to work through a circuit from schematic to report. The V1.4 desktop interface is primarily in Chinese.
+**Deatalos is a Windows desktop workbench for hydraulic circuit design, simulation, and preliminary engineering calculations.** It is designed for students, instructors, and engineers who want to work through a circuit from schematic to report. The desktop interface is primarily in Chinese.
 
 Build a circuit with pumps, valves, cylinders, motors, and instruments. Inspect connections, initial conditions, and diagnostics. For supported circuits, run, pause, or step a transient simulation, then inspect and compare the recorded curves. Use sizing tools to estimate operating requirements and export the schematic, curve data, or a calculation report.
 

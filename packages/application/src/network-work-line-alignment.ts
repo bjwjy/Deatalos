@@ -4,8 +4,15 @@ import { annotationBoxes, offsetNameBox } from './network-layout-assemblies.js';
 import { validTreePath } from './network-routing-cache.js';
 import { improvesReadability, staggeredWorkLinePairs, type WorkingLine } from './network-routing-readability.js';
 import type { OptimizedNetworkDrawing } from './network-routing-optimization.js';
-import { scoreHydraulicTree } from './network-tree-score.js';
-import { required, segments, type Point, type Track, type Box, type TreeGeometry } from './network-tree-geometry.js';
+import { scoreTreeChange } from './network-tree-score.js';
+import {
+  lengthInside,
+  required,
+  segments,
+  type Point,
+  type Track,
+  type TreeGeometry,
+} from './network-tree-geometry.js';
 import type { DrawingSegment } from './network-routing.js';
 
 function closeSegments(a: DrawingSegment, b: DrawingSegment) {
@@ -16,22 +23,6 @@ function closeSegments(a: DrawingSegment, b: DrawingSegment) {
     );
   // The scorer uses four drawing units for foreign proximity. Include corners.
   return gap('x') < 4 && gap('y') < 4;
-}
-/** Limit the length hidden by each individual label or obstacle, even when an
- * old route already crosses it. Boundary-only contact has zero interior length. */
-function lengthInside(points: readonly Point[], box: Box): number {
-  let length = 0;
-  for (let i = 1; i < points.length; i++) {
-    const a = required(points[i - 1]),
-      b = required(points[i]);
-    if (a.x === b.x) {
-      if (a.x > box.left && a.x < box.right)
-        length += Math.max(0, Math.min(box.bottom, Math.max(a.y, b.y)) - Math.max(box.top, Math.min(a.y, b.y)));
-    } else if (a.y > box.top && a.y < box.bottom) {
-      length += Math.max(0, Math.min(box.right, Math.max(a.x, b.x)) - Math.max(box.left, Math.min(a.x, b.x)));
-    }
-  }
-  return length;
 }
 function moveElbows(line: WorkingLine, axis: 'x' | 'y', level: number): readonly Point[] | null {
   const { points } = line,
@@ -163,6 +154,11 @@ export function alignWorkLinePairs(best: OptimizedNetworkDrawing, geometry: Tree
   }
   if (!changed) return best;
   const drawing = { ...best.drawing, paths, tracks: [...byNet.values()].flat() };
-  const next = { ...best, labelOffsets: offsets, drawing, metrics: scoreHydraulicTree(drawing, geometry) };
+  const next = {
+    ...best,
+    labelOffsets: offsets,
+    drawing,
+    metrics: scoreTreeChange(best.drawing, best.metrics, drawing, geometry),
+  };
   return improvesReadability(best, next, true) ? next : best;
 }
